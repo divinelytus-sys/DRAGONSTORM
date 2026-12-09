@@ -58,9 +58,9 @@ local function stop(msg)
     warn("[FireEssence] " .. msg)
 end
 
-if CFG.NO_RENDER then RunSvc:Set3dRenderingEnabled(false) end
+if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(false) end) end
 
-task.spawn(function()
+local function loop()
     while _G.FE_RUN do
         for i = 1, CFG.MAX_TRIES do
             if not _G.FE_RUN then break end
@@ -89,5 +89,12 @@ task.spawn(function()
         print("[FireEssence] ciclo terminado, espero 2h...")
         task.wait(CFG.WAIT_CYCLE)
     end
-    if CFG.NO_RENDER then RunSvc:Set3dRenderingEnabled(true) end
+end
+
+task.spawn(function()
+    local ok, err = xpcall(loop, function(e)
+        return tostring(e) .. "\n" .. ((debug and debug.traceback) and debug.traceback() or "")
+    end)
+    if not ok then warn("[FireEssence] ERROR:\n" .. tostring(err)) end
+    if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(true) end) end
 end)

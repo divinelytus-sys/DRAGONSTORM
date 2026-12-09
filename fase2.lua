@@ -108,12 +108,12 @@ local function step()
     for _, k in ipairs(CFG.SKILLS) do press(k) end
 end
 
-if CFG.NO_RENDER then RunSvc:Set3dRenderingEnabled(false) end
+if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(false) end) end
 
 task.spawn(function()
     while _G.DS_RUN do
         pcall(step)
         task.wait(0.12)
     end
-    if CFG.NO_RENDER then RunSvc:Set3dRenderingEnabled(true) end
+    if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(true) end) end
 end)
