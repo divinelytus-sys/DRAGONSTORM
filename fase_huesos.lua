@@ -10,6 +10,7 @@ local CFG = {
     GOAL        = 50,                          -- huesos que quieres juntar (50 = 1 intento)
     TOOLS       = {"Dragon Talon", "Dragon Claw"}, -- estilo a usar (el primero que tengas)
     SKILLS      = {Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V},
+    USE_SKILLS = false,   -- false = solo clics (farm de mobs); true = también Z X C V (eventos marítimos)
     HEIGHT      = 25,     -- altura sobre el enemigo (DisFarm del original)
     SPEED       = 150,    -- velocidad del tween (studs/s)
     BRING       = true,   -- junta los mobs del mismo tipo bajo ti (más kills por golpe)
@@ -186,8 +187,11 @@ local function step()
     root.CFrame = CFrame.lookAt(tr.Position + Vector3.new(0, CFG.HEIGHT, 0), tr.Position)
     root.AssemblyLinearVelocity = Vector3.zero
 
-    VUser:ClickButton1(Vector2.new())
-    for _, k in ipairs(CFG.SKILLS) do press(k) end
+    -- el golpe lo da el fast attack de core (clics); las skills solo si USE_SKILLS = true
+    if not _G.DS_CORE then VUser:ClickButton1(Vector2.new()) end
+    if CFG.USE_SKILLS then
+        for _, k in ipairs(CFG.SKILLS) do press(k) end
+    end
 end
 
 if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(false) end) end

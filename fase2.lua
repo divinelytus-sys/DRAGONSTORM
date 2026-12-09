@@ -10,6 +10,7 @@ local CFG = {
     TOOL      = "Dragon Talon",  -- nombre en código de Dragon Talon
     TARGET    = 500,             -- maestría meta de Dragon Talon
     SKILLS    = {Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V},
+    USE_SKILLS = false,   -- false = solo clics (farm de mobs); true = también Z X C V (eventos marítimos)
     HEIGHT    = 9,               -- altura sobre el enemigo
     SPEED     = 150,             -- velocidad del tween (studs/s)
     HITBOX    = 60,              -- tamaño de la hitbox del enemigo (0 = no tocar)
@@ -110,8 +111,11 @@ local function step()
     root.AssemblyLinearVelocity = Vector3.zero
 
     -- atacar
-    VUser:ClickButton1(Vector2.new())
-    for _, k in ipairs(CFG.SKILLS) do press(k) end
+    -- el golpe lo da el fast attack de core (clics); las skills solo si USE_SKILLS = true
+    if not _G.DS_CORE then VUser:ClickButton1(Vector2.new()) end
+    if CFG.USE_SKILLS then
+        for _, k in ipairs(CFG.SKILLS) do press(k) end
+    end
 end
 
 if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(false) end) end

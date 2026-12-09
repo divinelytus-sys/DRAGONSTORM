@@ -160,41 +160,76 @@ function Core.prepMob(e, size)
     pcall(function() h:ChangeState(Enum.HumanoidStateType.StrafingNoPhysics) end)
 end
 
--- ───────── fast attack (RegisterAttack / RegisterHit, como carbon.lua) ─────────
--- El original golpea solo a enemigos a menos de 55 studs; aquí el rango es configurable.
+-- ───────── fast attack (método de as_1.lua) ─────────
+-- Cada tick: RegisterAttack(delay) + RegisterHit(parte, {{enemigo, parte}, ...}, nil, nil, token)
+-- Golpea a los MAX_HITS enemigos más cercanos dentro de RANGE (as_1 usa 50 de rango y 2 golpes).
 Core.ATTACK = {
-    DELAY = 0.125,   -- segundos entre golpes (0 = lo más rápido)
-    RANGE = 180,     -- distancia máxima de golpe (el original usa 55; 180 es el hitboxMagnitude que usa su NormalAttack)
+    DELAY    = 0,    -- 0 = un golpe por cuadro (como as_1); sube a 0.1-0.3 si ves problemas
+    RANGE    = 60,   -- distancia máxima de golpe (as_1: 50)
+    MAX_HITS = 2,    -- enemigos golpeados por tick (as_1: 2)
 }
 
 local RS = game:GetService("ReplicatedStorage")
 local attackOn = false
 local attackThread
+local BODY_PARTS = {"RightLowerArm", "RightUpperArm", "LeftLowerArm", "LeftUpperArm", "RightHand", "LeftHand"}
+local TOOL_TIPS = {Melee = true, Sword = true}
 
-local function netRemote(name)
-    local m = RS:FindFirstChild("Modules")
-    local n = m and m:FindFirstChild("Net")
-    return n and n:FindFirstChild(name)
+local regAttack, regHit
+local function loadRemotes()
+    if regAttack and regHit then return true end
+    pcall(function()
+        local net = RS:WaitForChild("Modules", 5):WaitForChild("Net", 5)
+        regAttack = net:FindFirstChild("RE/RegisterAttack")
+        -- igual que as_1: RegisterHit sale del módulo Net
+        local ok, hit = pcall(function() return require(net):RemoteEvent("RegisterHit", true) end)
+        regHit = (ok and hit) or net:FindFirstChild("RE/RegisterHit")
+    end)
+    return regAttack ~= nil and regHit ~= nil
 end
 
+local lastHaki = 0
 local function attackTick()
     local char = plr.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
+    local hum  = char and char:FindFirstChildOfClass("Humanoid")
     local tool = char and char:FindFirstChildOfClass("Tool")
-    if not (root and tool) then return end
-    if tool.ToolTip ~= "Melee" and tool.ToolTip ~= "Sword" then return end
+    if not (root and hum and hum.Health > 0 and tool and TOOL_TIPS[tool.ToolTip]) then return end
 
-    local regAttack, regHit = netRemote("RE/RegisterAttack"), netRemote("RE/RegisterHit")
+    if not char:FindFirstChild("HasBuso") and os.clock() - lastHaki > 3 then
+        lastHaki = os.clock()
+        pcall(function() RS.Remotes.CommF_:InvokeServer("Buso") end)
+    end
+
+    if not loadRemotes() then return end
     local enemies = workspace:FindFirstChild("Enemies")
-    if not (regAttack and regHit and enemies) then return end
+    if not enemies then return end
 
+    -- enemigos vivos en rango, ordenados por distancia
+    local list = {}
     for _, e in ipairs(enemies:GetChildren()) do
-        local h, r = e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
-        if h and r and h.Health > 0 and (r.Position - root.Position).Magnitude <= Core.ATTACK.RANGE then
-            regAttack:FireServer(Core.ATTACK.DELAY)
-            regHit:FireServer(r, {})
+        if not e:GetAttribute("IsBoat") then
+            local h, r = e:FindFirstChildOfClass("Humanoid"), e:FindFirstChild("HumanoidRootPart") or e.PrimaryPart
+            if h and r and h.Health > 0 then
+                local d = (r.Position - root.Position).Magnitude
+                if d <= Core.ATTACK.RANGE then list[#list + 1] = {e, r, d} end
+            end
         end
     end
+    if #list == 0 then return end
+    table.sort(list, function(x, y) return x[3] < y[3] end)
+
+    local partName = BODY_PARTS[math.random(#BODY_PARTS)]
+    local hits, first = {}, nil
+    for i = 1, math.min(#list, Core.ATTACK.MAX_HITS) do
+        local part = list[i][1]:FindFirstChild(partName) or list[i][2]
+        hits[#hits + 1] = {list[i][1], part}
+        first = first or part
+    end
+
+    regAttack:FireServer(Core.ATTACK.DELAY)
+    regHit:FireServer(first, hits, nil, nil,
+        tostring(plr.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15))
 end
 
 function Core.fastAttack(on)
@@ -204,7 +239,7 @@ function Core.fastAttack(on)
             while attackOn do
                 pcall(attackTick)
                 local d = Core.ATTACK.DELAY
-                task.wait(d > 0 and d or 0.05)
+                if d > 0 then task.wait(d) else task.wait() end
             end
             attackThread = nil
         end)
