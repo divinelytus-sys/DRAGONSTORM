@@ -1,7 +1,7 @@
 -- Dragonstorm | main: revisa en qué paso vas y ejecuta el módulo que toca
 -- Para parar todo: _G.DS_MAIN = false
 
-local BASE = "https://raw.githubusercontent.com/DivineLytus/dragonstorm/main/"
+local BASE = "https://raw.githubusercontent.com/divinelytus-sys/DRAGONSTORM/refs/heads/main/"
 
 local CFG = {
     BREATH = "Dragon Claw",   -- nombre en código de Dragon Breath
