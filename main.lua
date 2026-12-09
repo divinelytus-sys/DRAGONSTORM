@@ -74,10 +74,19 @@ local function stopAll()
 end
 
 local function run(name)
-    local ok, err = pcall(function()
-        loadstring(game:HttpGet(BASE .. name .. ".lua"))()
-    end)
-    if not ok then warn("[Main] error cargando " .. name .. ": " .. tostring(err)) end
+    local url = BASE .. name .. ".lua"
+    local okG, src = pcall(function() return game:HttpGet(url) end)
+    if not okG or type(src) ~= "string" or src:sub(1, 3) == "404" then
+        warn("[Main] no pude descargar " .. url .. " (revisa que el archivo exista con ese nombre exacto)")
+        return
+    end
+    local fn, cerr = loadstring(src)
+    if not fn then
+        warn("[Main] el archivo " .. name .. ".lua tiene un error: " .. tostring(cerr))
+        return
+    end
+    local ok, err = pcall(fn)
+    if not ok then warn("[Main] error ejecutando " .. name .. ": " .. tostring(err)) end
 end
 
 local MESSAGES = {
