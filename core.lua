@@ -120,15 +120,108 @@ function Core.optimize()
     conns.optL = Lighting.DescendantAdded:Connect(function(o) pcall(lighten, o) end)
 end
 
+-- ───────── mobs: hitbox ampliada y preparación (como el BringMob original) ─────────
+Core.HITBOX = 60
+local prepped = setmetatable({}, {__mode = "k"})
+
+-- agranda la hitbox (HumanoidRootPart invisible y sin colisión) para que los golpes lleguen de lejos
+function Core.hitbox(e, size)
+    local r = e and e:FindFirstChild("HumanoidRootPart")
+    if not r then return end
+    size = size or Core.HITBOX
+    if size <= 0 then return end
+    if r.Size.X ~= size then r.Size = Vector3.new(size, size, size) end
+    r.Transparency = 1
+    r.CanCollide = false
+end
+
+-- una sola vez por mob: quieto, sin colisiones (no se apilan ni empujan), sin animaciones
+function Core.prepMob(e, size)
+    local h = e:FindFirstChildOfClass("Humanoid")
+    local r = e:FindFirstChild("HumanoidRootPart")
+    if not (h and r) then return end
+    Core.hitbox(e, size)
+    if prepped[e] then return end
+    prepped[e] = true
+
+    h.WalkSpeed, h.JumpPower = 0, 0
+    for _, p in ipairs(e:GetDescendants()) do
+        if p:IsA("BasePart") then p.CanCollide = false end
+    end
+    local an = h:FindFirstChildOfClass("Animator")
+    if an then an:Destroy() end
+    if not r:FindFirstChild("Lock") then
+        local bv = Instance.new("BodyVelocity")
+        bv.Name = "Lock"
+        bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+        bv.Velocity = Vector3.zero
+        bv.Parent = r
+    end
+    pcall(function() h:ChangeState(Enum.HumanoidStateType.StrafingNoPhysics) end)
+end
+
+-- ───────── fast attack (RegisterAttack / RegisterHit, como carbon.lua) ─────────
+-- El original golpea solo a enemigos a menos de 55 studs; aquí el rango es configurable.
+Core.ATTACK = {
+    DELAY = 0.125,   -- segundos entre golpes (0 = lo más rápido)
+    RANGE = 180,     -- distancia máxima de golpe (el original usa 55; 180 es el hitboxMagnitude que usa su NormalAttack)
+}
+
+local RS = game:GetService("ReplicatedStorage")
+local attackOn = false
+local attackThread
+
+local function netRemote(name)
+    local m = RS:FindFirstChild("Modules")
+    local n = m and m:FindFirstChild("Net")
+    return n and n:FindFirstChild(name)
+end
+
+local function attackTick()
+    local char = plr.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    if not (root and tool) then return end
+    if tool.ToolTip ~= "Melee" and tool.ToolTip ~= "Sword" then return end
+
+    local regAttack, regHit = netRemote("RE/RegisterAttack"), netRemote("RE/RegisterHit")
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not (regAttack and regHit and enemies) then return end
+
+    for _, e in ipairs(enemies:GetChildren()) do
+        local h, r = e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
+        if h and r and h.Health > 0 and (r.Position - root.Position).Magnitude <= Core.ATTACK.RANGE then
+            regAttack:FireServer(Core.ATTACK.DELAY)
+            regHit:FireServer(r, {})
+        end
+    end
+end
+
+function Core.fastAttack(on)
+    attackOn = on and true or false
+    if attackOn and not attackThread then
+        attackThread = task.spawn(function()
+            while attackOn do
+                pcall(attackTick)
+                local d = Core.ATTACK.DELAY
+                task.wait(d > 0 and d or 0.05)
+            end
+            attackThread = nil
+        end)
+    end
+end
+
 -- ───────── API ─────────
 function Core.noclip(on) noclipOn = on and true or false end
 
 function Core.enable()
     Core.noclip(true)
+    Core.fastAttack(true)
 end
 
 function Core.disable()
     Core.noclip(false)
+    Core.fastAttack(false)
 end
 
 -- vuela en línea recta (atravesando todo) hasta pos (Vector3 o CFrame)
@@ -167,7 +260,7 @@ end
 
 function Core.destroy()
     for _, c in pairs(conns) do c:Disconnect() end
-    noclipOn = false
+    noclipOn, attackOn = false, false
     pcall(function()
         if restore.quality then settings().Rendering.QualityLevel = restore.quality end
         if restore.shadows ~= nil then Lighting.GlobalShadows = restore.shadows end

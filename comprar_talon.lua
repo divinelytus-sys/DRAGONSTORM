@@ -8,6 +8,9 @@ local plr     = Players.LocalPlayer
 local Remotes = RS:WaitForChild("Remotes")
 local CommF   = Remotes:WaitForChild("CommF_")
 
+-- posición de Uzoth en el Dragon Dojo (Hydra Island), sacada de as_1.lua
+local UZOTH_POS = Vector3.new(5661.89, 1211.32, 864.84)
+
 local MAX_TRIES = 10
 local SPEED     = 150
 
@@ -50,13 +53,9 @@ for i = 1, MAX_TRIES do
     if hasTalon() then break end
 
     local npc = findUzoth()
-    if npc then
-        local pos = npc:GetPivot().Position
-        local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
-        if root and (root.Position - pos).Magnitude > 15 then goTo(pos) end
-    else
-        warn("[Talon] No encuentro a Uzoth (intento " .. i .. "), ¿Hydra Island sin cargar?")
-    end
+    local pos = npc and npc:GetPivot().Position or UZOTH_POS
+    local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+    if root and (root.Position - pos).Magnitude > 15 then goTo(pos) end
 
     pcall(function() Remotes.OnTalkToNPC:FireServer("Uzoth") end)
     task.wait(0.5)

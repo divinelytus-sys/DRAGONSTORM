@@ -10,10 +10,13 @@ local CFG = {
     GOAL        = 50,                          -- huesos que quieres juntar (50 = 1 intento)
     TOOLS       = {"Dragon Talon", "Dragon Claw"}, -- estilo a usar (el primero que tengas)
     SKILLS      = {Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V},
-    HEIGHT      = 9,      -- altura sobre el enemigo
+    HEIGHT      = 25,     -- altura sobre el enemigo (DisFarm del original)
     SPEED       = 150,    -- velocidad del tween (studs/s)
     BRING       = true,   -- junta los mobs del mismo tipo bajo ti (más kills por golpe)
-    BRING_RANGE = 300,
+    BRING_RANGE = 250,    -- distancia máxima al jugador (bringfrec del original)
+    BRING_MAX   = 8,      -- máximo de mobs juntados a la vez (evita pilas enormes)
+    BRING_GAP   = 6,      -- si ya están a menos de esto del objetivo, no se vuelven a mover
+    HITBOX      = 60,     -- tamaño de la hitbox de los mobs (0 = no tocar)
     NO_RENDER   = false,   -- apaga el render 3D
 }
 
@@ -88,17 +91,27 @@ local function nearest(root)
     return best
 end
 
-local function bring(target, tr)
+local lastBring = 0
+
+-- junta mobs del mismo tipo EN EL OBJETIVO (no en el jugador), como el BringMob original
+local function bring(target, tr, root)
+    if os.clock() - lastBring < 0.4 then return end
+    lastBring = os.clock()
+
     local enemies = workspace:FindFirstChild("Enemies")
     if not enemies then return end
+    local core, moved = _G.DS_CORE, 0
+
     for _, e in ipairs(enemies:GetChildren()) do
-        if e ~= target and e.Name == target.Name then
+        if e.Name == target.Name then
             local h, r = e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
-            if h and r and h.Health > 0 and (r.Position - tr.Position).Magnitude <= CFG.BRING_RANGE then
-                r.CFrame = tr.CFrame
-                r.CanCollide = false
-                h.WalkSpeed = 0
-                h.JumpPower = 0
+            if h and r and h.Health > 0 and (r.Position - root.Position).Magnitude <= CFG.BRING_RANGE then
+                if core then core.prepMob(e, CFG.HITBOX) end
+                if e ~= target and moved < CFG.BRING_MAX
+                    and (r.Position - tr.Position).Magnitude > CFG.BRING_GAP then
+                    r.CFrame = tr.CFrame
+                    moved += 1
+                end
             end
         end
     end
@@ -167,7 +180,8 @@ local function step()
         return
     end
 
-    if CFG.BRING then bring(target, tr) end
+    if _G.DS_CORE and CFG.HITBOX > 0 then _G.DS_CORE.hitbox(target, CFG.HITBOX) end
+    if CFG.BRING then bring(target, tr, root) end
 
     root.CFrame = CFrame.lookAt(tr.Position + Vector3.new(0, CFG.HEIGHT, 0), tr.Position)
     root.AssemblyLinearVelocity = Vector3.zero

@@ -12,6 +12,7 @@ local CFG = {
     SKILLS    = {Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V},
     HEIGHT    = 9,               -- altura sobre el enemigo
     SPEED     = 150,             -- velocidad del tween (studs/s)
+    HITBOX    = 60,              -- tamaño de la hitbox del enemigo (0 = no tocar)
     NO_RENDER = false,            -- apaga el render 3D (menos lag/batería)
 }
 
@@ -87,6 +88,7 @@ local function step()
     if not alive then target = nearest(root) return end
 
     local tr = target.HumanoidRootPart
+    if _G.DS_CORE and CFG.HITBOX > 0 then _G.DS_CORE.hitbox(target, CFG.HITBOX) end
     local dist = (root.Position - tr.Position).Magnitude
 
     -- ir hacia el enemigo
