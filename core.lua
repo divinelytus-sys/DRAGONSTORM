@@ -35,6 +35,17 @@ conns.noclip = RunSvc.Stepped:Connect(function()
     end
 end)
 
+-- sin gravedad ni empujones mientras el módulo está activo (evita caer o trabarse)
+conns.hold = RunSvc.Heartbeat:Connect(function()
+    if not noclipOn then return end
+    local char = plr.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if root then
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+    end
+end)
+
 -- ───────── optimización gráfica (la pantalla se sigue viendo) ─────────
 Core.OPT = {
     ENABLED   = true,
@@ -122,39 +133,36 @@ end
 
 -- vuela en línea recta (atravesando todo) hasta pos (Vector3 o CFrame)
 -- shouldStop: función opcional; si devuelve true se cancela el vuelo
+-- Mueve el CFrame cuadro a cuadro (sin Tween ni BodyVelocity, nada de Anchored)
 function Core.flyTo(pos, speed, shouldStop)
     local char = plr.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
     if not root then return false end
 
     local dest = typeof(pos) == "CFrame" and pos or CFrame.new(pos)
-    local dist = (root.Position - dest.Position).Magnitude
-    if dist < 1 then return true end
+    speed = speed or 100
 
     local prev = noclipOn
     noclipOn = true
 
-    local bv = Instance.new("BodyVelocity")
-    bv.Velocity = Vector3.zero
-    bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-    bv.Parent = root
-
-    local tw = Tween:Create(root, TweenInfo.new(dist / (speed or 150), Enum.EasingStyle.Linear), {CFrame = dest})
-    local done = false
-    tw.Completed:Connect(function() done = true end)
-    tw:Play()
-
-    while not done do
-        if not root.Parent or (shouldStop and shouldStop()) then
-            tw:Cancel()
+    local ok = false
+    while true do
+        if not root.Parent or (shouldStop and shouldStop()) then break end
+        local dt = RunSvc.Heartbeat:Wait()
+        local delta = dest.Position - root.Position
+        local dist = delta.Magnitude
+        local stepLen = speed * dt
+        if dist <= stepLen then
+            root.CFrame = dest
+            ok = true
             break
         end
-        task.wait(0.1)
+        root.CFrame = root.CFrame + delta.Unit * stepLen
     end
 
-    bv:Destroy()
+    root.AssemblyLinearVelocity = Vector3.zero
     noclipOn = prev
-    return done
+    return ok
 end
 
 function Core.destroy()
