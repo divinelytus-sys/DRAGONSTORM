@@ -9,7 +9,7 @@ local Remotes = RS:WaitForChild("Remotes")
 local CommF   = Remotes:WaitForChild("CommF_")
 
 local MAX_TRIES = 10
-local SPEED     = 250
+local SPEED     = 150
 
 local function hasTalon()
     for _, c in ipairs({plr.Backpack, plr.Character}) do

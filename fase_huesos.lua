@@ -11,10 +11,10 @@ local CFG = {
     TOOLS       = {"Dragon Talon", "Dragon Claw"}, -- estilo a usar (el primero que tengas)
     SKILLS      = {Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V},
     HEIGHT      = 9,      -- altura sobre el enemigo
-    SPEED       = 250,    -- velocidad del tween (studs/s)
+    SPEED       = 150,    -- velocidad del tween (studs/s)
     BRING       = true,   -- junta los mobs del mismo tipo bajo ti (más kills por golpe)
     BRING_RANGE = 300,
-    NO_RENDER   = true,   -- apaga el render 3D
+    NO_RENDER   = false,   -- apaga el render 3D
 }
 
 local THIRD_SEA = {[7449423635] = true, [100117331123089] = true}

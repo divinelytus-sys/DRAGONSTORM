@@ -1,4 +1,4 @@
--- Dragonstorm | core: vuelo, intangible (noclip) y anti stun
+-- Dragonstorm | core: vuelo e intangible (noclip)
 -- Lo carga main.lua primero; los demás módulos lo usan desde _G.DS_CORE
 -- Para quitarlo: _G.DS_CORE.destroy()
 
@@ -10,11 +10,8 @@ local Tween   = game:GetService("TweenService")
 local plr     = Players.LocalPlayer
 
 local Core = {}
-local noclipOn, stunOn = false, false
+local noclipOn = false
 local conns = {}
-
--- nombres de valores que usa el juego para el stun (agrega más si hace falta)
-Core.STUN_NAMES = {"Stun", "Stunned"}
 
 -- ───────── noclip ─────────
 local cache, cacheChar, cacheT = {}, nil, 0
@@ -38,47 +35,89 @@ conns.noclip = RunSvc.Stepped:Connect(function()
     end
 end)
 
--- ───────── anti stun ─────────
-local function clearValue(v)
-    if v:IsA("BoolValue") then
-        if v.Value then v.Value = false end
-    elseif v:IsA("NumberValue") or v:IsA("IntValue") then
-        if v.Value ~= 0 then v.Value = 0 end
+-- ───────── optimización gráfica (la pantalla se sigue viendo) ─────────
+Core.OPT = {
+    ENABLED   = true,
+    QUALITY   = true,   -- calidad gráfica al mínimo
+    SHADOWS   = true,   -- sin sombras ni niebla
+    POSTFX    = true,   -- apaga blur, bloom, rayos de sol, etc.
+    PARTICLES = true,   -- apaga partículas, humo, fuego, trails, beams
+    MATERIALS = true,   -- materiales planos y sin reflejos
+    WATER     = true,   -- agua sin olas ni reflejos
+    FPS_CAP   = 30,     -- 0 = no tocar
+}
+
+local Lighting = game:GetService("Lighting")
+local restore = {}
+
+local PARTICLE = {ParticleEmitter = true, Trail = true, Beam = true, Smoke = true, Fire = true, Sparkles = true}
+local POSTFX   = {BlurEffect = true, BloomEffect = true, SunRaysEffect = true, DepthOfFieldEffect = true, ColorCorrectionEffect = true, Atmosphere = true}
+
+local function lighten(o)
+    local O = Core.OPT
+    if O.PARTICLES and PARTICLE[o.ClassName] then
+        o.Enabled = false
+    elseif O.POSTFX and POSTFX[o.ClassName] then
+        o.Enabled = false
+    elseif O.MATERIALS and o:IsA("BasePart") and not o:IsA("Terrain") then
+        o.CastShadow = false
+        o.Reflectance = 0
+        if o.Material ~= Enum.Material.ForceField then o.Material = Enum.Material.SmoothPlastic end
     end
 end
 
-local last = 0
-conns.stun = RunSvc.Heartbeat:Connect(function()
-    if not stunOn or os.clock() - last < 0.1 then return end
-    last = os.clock()
-    local char = plr.Character
-    local hum  = char and char:FindFirstChildOfClass("Humanoid")
-    if not hum or hum.Health <= 0 then return end
+function Core.optimize()
+    local O = Core.OPT
+    if not O.ENABLED then return end
 
-    for _, name in ipairs(Core.STUN_NAMES) do
-        local v = char:FindFirstChild(name)
-        if v then clearValue(v) end
+    if O.QUALITY then
+        pcall(function()
+            restore.quality = settings().Rendering.QualityLevel
+            settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+        end)
     end
+    if O.SHADOWS then
+        pcall(function()
+            restore.shadows = Lighting.GlobalShadows
+            Lighting.GlobalShadows = false
+            Lighting.FogEnd = 9e9
+        end)
+    end
+    if O.WATER then
+        pcall(function()
+            local t = workspace.Terrain
+            t.WaterWaveSize, t.WaterWaveSpeed, t.WaterReflectance = 0, 0, 0
+        end)
+    end
+    if O.FPS_CAP and O.FPS_CAP > 0 then pcall(function() setfpscap(O.FPS_CAP) end) end
 
-    if hum.PlatformStand then hum.PlatformStand = false end
-    local st = hum:GetState()
-    if st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.FallingDown then
-        hum:ChangeState(Enum.HumanoidStateType.Running)
-    end
-end)
+    -- recorrido por tandas para no congelar el juego
+    task.spawn(function()
+        for _, root in ipairs({Lighting, workspace}) do
+            local n = 0
+            for _, o in ipairs(root:GetDescendants()) do
+                pcall(lighten, o)
+                n += 1
+                if n % 400 == 0 then task.wait() end
+            end
+        end
+        print("[Core] optimización gráfica aplicada")
+    end)
+
+    -- lo que aparezca después (efectos de skills, mobs nuevos)
+    conns.opt = workspace.DescendantAdded:Connect(function(o) pcall(lighten, o) end)
+    conns.optL = Lighting.DescendantAdded:Connect(function(o) pcall(lighten, o) end)
+end
 
 -- ───────── API ─────────
 function Core.noclip(on) noclipOn = on and true or false end
-function Core.antiStun(on) stunOn = on and true or false end
 
 function Core.enable()
     Core.noclip(true)
-    Core.antiStun(true)
 end
 
 function Core.disable()
     Core.noclip(false)
-    Core.antiStun(false)
 end
 
 -- vuela en línea recta (atravesando todo) hasta pos (Vector3 o CFrame)
@@ -100,7 +139,7 @@ function Core.flyTo(pos, speed, shouldStop)
     bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
     bv.Parent = root
 
-    local tw = Tween:Create(root, TweenInfo.new(dist / (speed or 250), Enum.EasingStyle.Linear), {CFrame = dest})
+    local tw = Tween:Create(root, TweenInfo.new(dist / (speed or 150), Enum.EasingStyle.Linear), {CFrame = dest})
     local done = false
     tw.Completed:Connect(function() done = true end)
     tw:Play()
@@ -120,9 +159,15 @@ end
 
 function Core.destroy()
     for _, c in pairs(conns) do c:Disconnect() end
-    noclipOn, stunOn = false, false
+    noclipOn = false
+    pcall(function()
+        if restore.quality then settings().Rendering.QualityLevel = restore.quality end
+        if restore.shadows ~= nil then Lighting.GlobalShadows = restore.shadows end
+        if Core.OPT.FPS_CAP > 0 then setfpscap(60) end
+    end)
     _G.DS_CORE = nil
 end
 
 _G.DS_CORE = Core
-print("[Core] listo (vuelo + noclip + anti stun)")
+Core.optimize()
+print("[Core] listo (vuelo + noclip)")

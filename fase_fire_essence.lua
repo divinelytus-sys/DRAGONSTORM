@@ -10,7 +10,7 @@ local CFG = {
     MAX_TRIES   = 10,     -- intentos por ciclo (el juego da 10 cada 2h)
     WAIT_CYCLE  = 7230,   -- segundos entre ciclos (2h + 30s)
     TRY_DELAY   = 1.5,    -- segundos entre intentos
-    NO_RENDER   = true,   -- apaga el render 3D mientras espera
+    NO_RENDER   = false,   -- apaga el render 3D mientras espera
     AUTO_TALON  = false,  -- true = compra Dragon Talon al salir la Fire Essence
 }
 

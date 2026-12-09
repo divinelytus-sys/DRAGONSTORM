@@ -11,8 +11,8 @@ local CFG = {
     TARGET    = 400,             -- maestría meta de Dragon Breath
     SKILLS    = {Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V},
     HEIGHT    = 9,               -- altura sobre el enemigo
-    SPEED     = 250,             -- velocidad del tween (studs/s)
-    NO_RENDER = true,            -- apaga el render 3D (menos lag/batería)
+    SPEED     = 150,             -- velocidad del tween (studs/s)
+    NO_RENDER = false,            -- apaga el render 3D (menos lag/batería)
 }
 
 local Players  = game:GetService("Players")
