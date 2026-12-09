@@ -8,6 +8,7 @@ local CFG = {
     TALON  = "Dragon Talon",
     GOAL_BREATH = 400,
     GOAL_TALON  = 500,
+    BONES_PER_TRY = 50,       -- huesos por intercambio
     CHECK_EVERY = 20,         -- cada cuántos seg revisa el progreso
 }
 
@@ -49,6 +50,11 @@ local function hasEssence()
     return false
 end
 
+local function bones()
+    local ok, r = pcall(function() return CommF:InvokeServer("Bones", "Check") end)
+    return ok and tonumber(r) or nil
+end
+
 -- en qué paso estás
 local function state()
     if tool("Dragonstorm") then return "listo" end
@@ -64,12 +70,16 @@ local function state()
     if mastery(breath) < CFG.GOAL_BREATH then return "fase1" end
 
     if hasEssence() then return "comprar_talon" end
+
+    local b = bones()
+    if b and b < CFG.BONES_PER_TRY then return "fase_huesos" end
     return "fase_fire_essence"
 end
 
 local function stopAll()
     _G.DS_RUN = false
     _G.FE_RUN = false
+    _G.HU_RUN = false
     task.wait(0.6)
 end
 
