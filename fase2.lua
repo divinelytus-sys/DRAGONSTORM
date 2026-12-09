@@ -11,7 +11,7 @@ local CFG = {
     TARGET    = 500,             -- maestría meta de Dragon Talon
     SKILLS    = {Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V},
     HEIGHT    = 9,               -- altura sobre el enemigo
-    SPEED     = 100,             -- velocidad del tween (studs/s)
+    SPEED     = 150,             -- velocidad del tween (studs/s)
     NO_RENDER = false,            -- apaga el render 3D (menos lag/batería)
 }
 

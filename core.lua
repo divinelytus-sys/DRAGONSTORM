@@ -140,7 +140,7 @@ function Core.flyTo(pos, speed, shouldStop)
     if not root then return false end
 
     local dest = typeof(pos) == "CFrame" and pos or CFrame.new(pos)
-    speed = speed or 100
+    speed = speed or 150
 
     local prev = noclipOn
     noclipOn = true
