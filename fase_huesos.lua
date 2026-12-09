@@ -61,9 +61,13 @@ local function press(key)
 end
 
 local function goTo(root, pos)
+    local dest = CFrame.new(pos + Vector3.new(0, CFG.HEIGHT, 0))
+    if _G.DS_CORE then
+        _G.DS_CORE.flyTo(dest, CFG.SPEED, function() return not _G.HU_RUN end)
+        return
+    end
     local dist = (root.Position - pos).Magnitude
-    local tw = Tween:Create(root, TweenInfo.new(dist / CFG.SPEED, Enum.EasingStyle.Linear),
-        {CFrame = CFrame.new(pos + Vector3.new(0, CFG.HEIGHT, 0))})
+    local tw = Tween:Create(root, TweenInfo.new(dist / CFG.SPEED, Enum.EasingStyle.Linear), {CFrame = dest})
     tw:Play()
     tw.Completed:Wait()
 end
@@ -173,6 +177,7 @@ local function step()
 end
 
 if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(false) end) end
+if _G.DS_CORE then _G.DS_CORE.enable() end
 
 task.spawn(function()
     local ok, err = xpcall(function()
@@ -183,5 +188,6 @@ task.spawn(function()
         end
     end, function(e) return tostring(e) end)
     if not ok then warn("[Huesos] ERROR: " .. tostring(err)) end
+    if _G.DS_CORE then _G.DS_CORE.disable() end
     if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(true) end) end
 end)

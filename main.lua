@@ -105,6 +105,8 @@ local MESSAGES = {
     listo          = "Ya tienes Dragonstorm.",
 }
 
+run("core") -- vuelo + noclip + anti stun para los módulos
+
 task.spawn(function()
     local current
     while _G.DS_MAIN do

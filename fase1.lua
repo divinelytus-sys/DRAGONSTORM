@@ -91,10 +91,14 @@ local function step()
 
     -- ir hacia el enemigo
     if dist > 60 then
-        local tw = Tween:Create(root, TweenInfo.new(dist / CFG.SPEED, Enum.EasingStyle.Linear),
-            {CFrame = tr.CFrame * CFrame.new(0, CFG.HEIGHT, 0)})
-        tw:Play()
-        tw.Completed:Wait()
+        local dest = tr.CFrame * CFrame.new(0, CFG.HEIGHT, 0)
+        if _G.DS_CORE then
+            _G.DS_CORE.flyTo(dest, CFG.SPEED, function() return not _G.DS_RUN end)
+        else
+            local tw = Tween:Create(root, TweenInfo.new(dist / CFG.SPEED, Enum.EasingStyle.Linear), {CFrame = dest})
+            tw:Play()
+            tw.Completed:Wait()
+        end
         return
     end
 
@@ -109,11 +113,13 @@ local function step()
 end
 
 if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(false) end) end
+if _G.DS_CORE then _G.DS_CORE.enable() end
 
 task.spawn(function()
     while _G.DS_RUN do
         pcall(step)
         task.wait(0.12)
     end
+    if _G.DS_CORE then _G.DS_CORE.disable() end
     if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(true) end) end
 end)
