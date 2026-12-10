@@ -27,6 +27,8 @@ local CFG = {
     CHOC_COUNT  = 4,
     CHOC_RANGE  = 150,
     POLL        = 3,
+    RECHECK     = 180,  -- s farmeando lejos antes de volver al trainer a ver el progreso
+    RECHECK_SEA = 420,  -- igual, para misiones en el mar / Elite (Yellow, Green, Red, Purple)
     NO_RENDER   = false,
     SEA_SPOT    = Vector3.new(-32975.9921875, 0, 25963.7109375), -- Rough Sea
     ELITE_NAMES = {["Deandre"] = true, ["Urban"] = true, ["Diablo"] = true},
@@ -69,14 +71,17 @@ local function getRoot()
 end
 
 local function nearTrainer()
-    local root = getRoot()
-    return root and (root.Position - CFG.TRAINER_POS).Magnitude <= 15
+    return Core.nearTrainer(15)
 end
 
 local function goTrainer()
-    Core.flyTo(CFrame.new(CFG.TRAINER_POS + Vector3.new(0, 4, 0)), CFG.TRAVEL_SPEED,
-        function() return not _G.DJ_RUN end)
+    Core.goTrainer(function() return not _G.DJ_RUN end)
 end
+
+-- estado compartido del loop (antes `mode` se declaraba DESPUÉS de farmStep, así que dentro
+-- de farmStep era una global nil: `mode ~= "farm"` siempre era true y nunca atacaba)
+local mode = "quest"
+local kills, cycleStart, memSeen = 0, os.clock(), nil
 
 -- ───────── farmeo de mobs normales ─────────
 local EXCLUDED = {BartiloQuest = true, Trainees = true, MarineQuest = true, CitizenQuest = true}
@@ -248,6 +253,10 @@ local function farmStep()
         task.wait(0.08)
     until not _G.DJ_RUN or mode ~= "farm" or not isAlive(target)
 
+    if target then
+        local h = target:FindFirstChild("Humanoid")
+        if (not target.Parent) or (h and h.Health <= 0) then kills = kills + 1 end
+    end
     attacking = false
     Core.unhover()
     target = nil
@@ -415,13 +424,10 @@ end)
 if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(false) end) end
 Core.enable()
 
-local mode, lastPoll, lastBelt = "quest", 0, nil
-local noQuestTries, activationTried = 0, false
+local lastPoll, lastBelt = 0, nil
+local noQuestTries = 0
 
-local function dump(v)
-    local ok, js = pcall(function() return game:GetService("HttpService"):JSONEncode(v) end)
-    return ok and js or tostring(v)
-end
+local function dump(v) return Core.dump and Core.dump(v) or tostring(v) end
 
 local function stop(msg, blocked)
     _G.DJ_RUN = false
@@ -431,42 +437,34 @@ end
 
 local function questStep()
     Core.unhover()
-    if not nearTrainer() then goTrainer() return end
+    attacking = false
+    if not nearTrainer() then
+        goTrainer()
+        Core.dojoReset()            -- al llegar, lectura nueva (no la de lejos)
+        return
+    end
 
-    local q = dojo("RequestQuest")
-    local quest = type(q) == "table" and q.Quest
-    if not quest then
-        -- una lectura vacía puntual no es "cooldown": reintentar antes de rendirse
+    local q = Core.dojoQuest(true)  -- core hace Speak/prompt y respeta el anti-spam
+    if q.failed and not q.target then
+        -- el servidor no respondió y no hay quest recordada (no es "sin misión"): reintentar de cerca
+        task.wait(1.5)
+        return
+    end
+    if not q.target then
         noQuestTries = noQuestTries + 1
-        if noQuestTries < 4 then task.wait(1) return end
+        if noQuestTries < 3 then task.wait(2) return end
         noQuestTries = 0
-        print("[Dojo] respuesta SIN Quest:", dump(q))
-        -- una sola vez: "hablar" con el Dojo Trainer por si hay que activar las misiones primero
-        if not activationTried then
-            activationTried = true
-            local npc = Core.npc and Core.npc("Dojo Trainer")
-            if npc then
-                Core.prompt(npc:FindFirstChildWhichIsA("ProximityPrompt", true))
-                task.wait(0.8)
-            end
-            print("[Dojo] Speak ->", dump(dojo("Speak")))
-            task.wait(0.8)
-            local q2 = dojo("RequestQuest")
-            print("[Dojo] RequestQuest tras hablar ->", dump(q2))
-            if type(q2) == "table" and q2.Quest then
-                if Core.dojoReset then Core.dojoReset() end
-                return
-            end
-        end
-        if Core.dojoReset then Core.dojoReset() end
+        print("[Dojo] respuesta SIN Quest:", dump(q.raw))
         _G.DS_DOJO_NOQUEST_AT = os.clock()   -- main lo lee y deja de insistir con fase3 un rato
         stop("El Dojo Trainer no tiene misión disponible (cooldown de 12h o ya terminaste).")
         return
     end
     noQuestTries = 0
     _G.DS_DOJO_NOQUEST_AT = nil
+    kills, cycleStart, memSeen = 0, os.clock(), q.memT
+    local quest = { BeltName = q.target, Progress = q.progress, Goal = q.goal }
 
-    if quest.Progress and quest.Goal and quest.Progress >= quest.Goal then
+    if q.live and quest.Goal > 0 and quest.Progress >= quest.Goal then
         print("[Dojo] misión completa, reclamando:", quest.BeltName)
         if Core.claimDojo then
             Core.claimDojo()
@@ -482,6 +480,9 @@ local function questStep()
     if belt ~= lastBelt then
         lastBelt = belt
         print("[Dojo] cinturón actual: " .. belt, "progreso:", quest.Progress, "/", quest.Goal)
+    else
+        print(("[Dojo] %s %d/%d — sigo con la misión (aunque al alejarme ya no se vea)"):format(
+            belt, quest.Progress, quest.Goal))
     end
 
     if belt == "White" then
@@ -506,12 +507,27 @@ local function questStep()
     lastPoll = os.clock()
 end
 
+-- Lejos del trainer el servidor casi nunca responde, pero la misión sigue activa.
+-- Se sigue farmeando y se vuelve al trainer cuando:
+--   * una lectura (si el servidor sí contestó) dice que está completa, o
+--   * las kills contadas alcanzan la meta (solo White / mobs), o
+--   * pasó RECHECK s (para leer el progreso real y reclamar).
 local function pollQuest()
-    local q = dojo("RequestQuest")
-    local quest = type(q) == "table" and q.Quest
-    if quest and quest.Progress and quest.Goal and quest.Progress >= quest.Goal then
-        attacking = false
-        mode = "quest"
+    local q = Core.dojoQuest()
+    if q.memT ~= memSeen then           -- llegó una lectura real nueva: recontar desde ahí
+        memSeen, kills = q.memT, 0
+    end
+    if q.live and q.goal > 0 and q.progress >= q.goal then
+        print("[Dojo] misión completa, vuelvo al trainer a reclamar")
+        return true
+    end
+    if mode == "farm" and q.goal > 0 and (q.progress + kills) >= q.goal then
+        print(("[Dojo] kills estimadas %d/%d, vuelvo al trainer a revisar"):format(q.progress + kills, q.goal))
+        return true
+    end
+    local limit = (mode == "farm") and CFG.RECHECK or CFG.RECHECK_SEA
+    if os.clock() - cycleStart > limit then
+        print("[Dojo] vuelvo al trainer a revisar el progreso (la misión sigue activa)")
         return true
     end
     return false
@@ -536,8 +552,10 @@ task.spawn(function()
                     lastPoll = os.clock()
                     if mode == "farm" then refreshMob() end
                     if pollQuest() then
-                        -- vuelve al trainer para reclamar
+                        -- vuelve al trainer para revisar / reclamar
                         attacking = false
+                        Core.unhover()
+                        mode = "quest"
                     end
                 end
                 task.wait(0.12)

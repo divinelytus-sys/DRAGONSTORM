@@ -721,66 +721,172 @@ function Core.belt()
     end
 end
 
--- Consulta la quest actual del Dojo (cache 2 s).
--- Devuelve nil si no se pudo, o { target=, progress=, goal=, owned= }
-local questCacheT, questCacheV, questGoodT = -10, nil, -100
+-- ───────── Quest del Dojo ─────────
+-- Cómo se comporta el servidor (visto en los logs):
+--   * Solo entrega la quest si estás CERCA del Dojo Trainer.
+--   * Si te alejas, deja de responder, pero la quest SIGUE ACTIVA.
+--   * Si se le pregunta muy seguido (spam de RequestQuest) contesta nil aunque haya quest.
+-- Por eso:
+--   * hay un único lector (esta función) con intervalo mínimo entre lecturas reales;
+--   * la última quest leída se guarda en _G.DS_DOJO_MEM y se sigue usando lejos del NPC;
+--   * nil NUNCA borra la quest recordada (solo una respuesta explícita sin Quest, el
+--     reclamo del cinturón o muchas lecturas nil seguidas estando junto al trainer).
+-- Devuelve { target, progress, goal, owned, live, far, failed, none, remembered, raw }
+local questCacheT, questCacheV = -10, nil
+local lastCall, lastActivate = -100, -100
+local nilN, noQuestN = 0, 0
 
--- El Dojo solo entrega la quest / el cinturón si estás cerca del Dojo Trainer.
-Core.TRAINER_POS      = Vector3.new(5868.45, 1207.78, 870.82)
-Core.DOJO_READ_RANGE  = 20
+Core.TRAINER_POS     = Vector3.new(5868.45, 1207.78, 870.82)
+Core.DOJO_READ_RANGE = 20
+Core.DOJO_MIN_GAP    = 4    -- s entre lecturas reales cerca del trainer
+Core.DOJO_FAR_GAP    = 12   -- s entre intentos de lectura lejos (por si el servidor sí responde)
+Core.DOJO_NIL_LIMIT  = 6    -- lecturas nil seguidas (cerca, sin quest recordada) = "sin misión"
+Core.DOJO_NIL_FORGET = 15   -- lecturas nil seguidas (cerca, CON quest recordada) para olvidarla
+
 function Core.nearTrainer(range)
     local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
     return root ~= nil and (root.Position - Core.TRAINER_POS).Magnitude <= (range or Core.DOJO_READ_RANGE)
 end
 
+-- vuela junto al Dojo Trainer (devuelve true si quedó cerca)
+function Core.goTrainer(stopFn)
+    if Core.nearTrainer(12) then return true end
+    pcall(function() Core.unhover() end)
+    pcall(function() Core.clearAnchor() end)
+    Core.flyTo(CFrame.new(Core.TRAINER_POS + Vector3.new(0, 4, 0)), 180, stopFn)
+    return Core.nearTrainer()
+end
+
+-- "hablar" con el trainer (ProximityPrompt + Speak): a veces hace falta para que entregue la quest
+function Core.dojoActivate()
+    if os.clock() - lastActivate < 15 then return end
+    lastActivate = os.clock()
+    pcall(function()
+        local npc = Core.npc("Dojo Trainer")
+        if npc then Core.prompt(npc:FindFirstChildWhichIsA("ProximityPrompt", true)) end
+    end)
+    task.wait(0.6)
+    Core.dojo("Speak")
+    task.wait(0.6)
+end
+
+-- JSON seguro para los logs (JSONEncode falla con Instances / tablas mixtas y salía "null")
+function Core.dump(v, depth)
+    depth = depth or 0
+    if type(v) ~= "table" then
+        if type(v) == "string" then return ("%q"):format(v) end
+        return tostring(v)
+    end
+    if depth > 3 then return "{...}" end
+    local parts = {}
+    for k, val in pairs(v) do
+        parts[#parts + 1] = tostring(k) .. "=" .. Core.dump(val, depth + 1)
+    end
+    return "{" .. table.concat(parts, ", ") .. "}"
+end
+
+local function fromMem(extra)
+    local m = _G.DS_DOJO_MEM
+    local r = {
+        target     = m and m.target or nil,
+        progress   = m and m.progress or 0,
+        goal       = m and m.goal or 0,
+        owned      = (m and BELT_PREV[m.target]) or _G.DS_BELT_OWNED,
+        remembered = m ~= nil,
+        raw        = m and m.raw or nil,
+        memT       = m and m.t or nil,
+    }
+    for k, v in pairs(extra or {}) do r[k] = v end
+    return r
+end
+
 function Core.dojoQuest(force)
-    -- lejos del trainer NO se consulta (el servidor no responde y se confundiría con "sin quest")
-    if not Core.nearTrainer() then
-        return { target = nil, owned = _G.DS_BELT_OWNED, far = true }
+    local near = Core.nearTrainer()
+    local gap  = near and Core.DOJO_MIN_GAP or Core.DOJO_FAR_GAP
+    local now  = os.clock()
+
+    if questCacheV and (now - questCacheT) < gap and not force then
+        questCacheV.far = not near
+        return questCacheV
     end
-    if not force and questCacheV and os.clock() - questCacheT < 2 then return questCacheV end
+    -- aun con force, nunca más de una lectura real cada 2 s (el servidor contesta nil al spam)
+    if now - lastCall < 2 then
+        if questCacheV then questCacheV.far = not near; return questCacheV end
+        return fromMem({ far = not near, failed = near and not _G.DS_DOJO_MEM })
+    end
+
+    lastCall = now
     local res = Core.dojo("RequestQuest")
-    if res == nil then
-        -- el remoto falló o no respondió: NO es lo mismo que "sin quest".
-        -- Conserva la última quest válida (10 s) y reintenta en ~1 s.
-        questCacheT = os.clock() - 1
-        if questCacheV and questCacheV.target and os.clock() - questGoodT < 10 then
-            return questCacheV
-        end
-        return { target = nil, owned = _G.DS_BELT_OWNED, failed = true }
-    end
     questCacheT = os.clock()
     local q = type(res) == "table" and res.Quest or nil
+
     if q then
-        questGoodT = os.clock()
-        local target = tostring(q.BeltName)
-        questCacheV = {
-            target   = target,
+        -- quest viva: se recuerda (sirve lejos del trainer)
+        _G.DS_DOJO_MEM = {
+            target   = tostring(q.BeltName),
             progress = tonumber(q.Progress) or 0,
             goal     = tonumber(q.Goal) or 0,
-            owned    = BELT_PREV[target],
+            t        = os.clock(),
             raw      = res,
         }
-    else
-        questCacheV = { target = nil, owned = _G.DS_BELT_OWNED, raw = res }
+        nilN, noQuestN = 0, 0
+        _G.DS_DOJO_NOQUEST_AT = nil
+        questCacheV = fromMem({ live = true, far = not near })
+        return questCacheV
     end
+
+    if not near then
+        -- lejos: el silencio no significa nada, se usa la quest recordada
+        questCacheV = fromMem({ far = true })
+        return questCacheV
+    end
+
+    -- cerca del trainer y sin Quest en la respuesta
+    if res == nil then nilN = nilN + 1 else noQuestN = noQuestN + 1 end
+
+    if _G.DS_DOJO_MEM then
+        if noQuestN >= 3 or nilN >= Core.DOJO_NIL_FORGET then
+            print("[Core] el Dojo ya no tiene la quest " .. tostring(_G.DS_DOJO_MEM.target) .. ", la olvido.")
+            _G.DS_DOJO_MEM = nil
+        else
+            if res == nil then Core.dojoActivate() end
+            questCacheV = fromMem({ failed = (res == nil) })
+            return questCacheV
+        end
+    end
+
+    if res == nil and nilN < Core.DOJO_NIL_LIMIT then
+        Core.dojoActivate()
+        questCacheV = { target = nil, owned = _G.DS_BELT_OWNED, failed = true, raw = res }
+        return questCacheV
+    end
+
+    questCacheV = { target = nil, owned = _G.DS_BELT_OWNED, none = true, raw = res }
     return questCacheV
 end
 
--- borra la caché de la quest (la usa fase3 cuando el servidor dice que no hay misión)
+-- borra la caché (NO la quest recordada) para forzar una lectura nueva
 function Core.dojoReset() questCacheT, questCacheV = -10, nil end
+-- olvida la quest recordada
+function Core.dojoForget() _G.DS_DOJO_MEM = nil; nilN, noQuestN = 0, 0; Core.dojoReset() end
 
 -- Reclama la quest del Dojo si ya está completa. Devuelve true si reclamó.
 function Core.claimDojo()
+    if os.clock() - lastCall < 2 then task.wait(2 - (os.clock() - lastCall)) end
+    lastCall = os.clock()
     local res = Core.dojo("RequestQuest")
     local q = type(res) == "table" and res.Quest or nil
     if not q then return false end
     if (tonumber(q.Progress) or 0) >= (tonumber(q.Goal) or 1) then
         Core.dojo("ClaimQuest")
         _G.DS_BELT_OWNED = tostring(q.BeltName)
-        questCacheT, questCacheV = -10, nil
+        Core.dojoForget()
         return true
     end
+    _G.DS_DOJO_MEM = {
+        target = tostring(q.BeltName), progress = tonumber(q.Progress) or 0,
+        goal = tonumber(q.Goal) or 0, t = os.clock(), raw = res,
+    }
     return false
 end
 
