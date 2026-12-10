@@ -7,6 +7,7 @@ if _G.DS_CORE then pcall(_G.DS_CORE.destroy) end
 local Players = game:GetService("Players")
 local RunSvc  = game:GetService("RunService")
 local Tween   = game:GetService("TweenService")
+local RS      = game:GetService("ReplicatedStorage")
 local plr     = Players.LocalPlayer
 
 local Core = {}
@@ -95,11 +96,13 @@ function Core.antiStun(on) stunOn = on and true or false end
 function Core.enable()
     Core.noclip(true)
     Core.antiStun(true)
+    Core.autoBuso(true)
 end
 
 function Core.disable()
     Core.noclip(false)
     Core.antiStun(false)
+    Core.autoBuso(false)
     holding, hoverPart = false, nil
 end
 
@@ -150,8 +153,45 @@ function Core.flyTo(pos, speed, shouldStop)
     return done
 end
 
--- ───────── golpes rápidos (usa el propio sistema de combate del juego) ─────────
--- hitboxMagnitude = alcance del golpe; así pega desde más arriba
+-- ───────── golpes (hitbox expandida) ─────────
+-- Igual que Banana: avisa al server con RegisterAttack y manda los enemigos
+-- dentro de REACH con RegisterHit. Así el golpe ignora la hitbox normal.
+-- Si los remotes no cargan, usa el controlador viejo como respaldo.
+Core.REACH = 60
+local net = {}
+task.spawn(function()
+    pcall(function()
+        local Net = RS:WaitForChild("Modules", 10):WaitForChild("Net", 10)
+        net.attack = Net:WaitForChild("RE/RegisterAttack", 10)
+        net.hit    = Net:FindFirstChild("RE/RegisterHit") or Net:WaitForChild("RE/RegisterHit", 10)
+    end)
+    if not (net.attack and net.hit) then
+        pcall(function()
+            local Net = require(RS.Modules.Net)
+            net.attack = net.attack or RS.Modules.Net:FindFirstChild("RE/RegisterAttack")
+            net.hit    = net.hit or Net:RemoteEvent("RegisterHit", true)
+        end)
+    end
+    if net.attack and net.hit then print("[Core] hitbox expandida lista") end
+end)
+
+local HITPARTS = {"UpperTorso", "Head", "LowerTorso", "RightUpperArm", "LeftUpperArm"}
+local function collectHits(root)
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not enemies then return nil end
+    local list = {}
+    for _, e in ipairs(enemies:GetChildren()) do
+        local h, r = e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
+        if h and r and h.Health > 0 and (r.Position - root.Position).Magnitude <= Core.REACH then
+            for _, n in ipairs(HITPARTS) do
+                local p = e:FindFirstChild(n)
+                if p then list[#list + 1] = {e, p} break end
+            end
+        end
+    end
+    return #list > 0 and list or nil
+end
+
 local combat = nil
 local function getController()
     if not combat then
@@ -167,11 +207,28 @@ local function getController()
     return combat and combat.activeController
 end
 
-Core.REACH = 55
 function Core.punch()
+    local char = plr.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return false end
+
+    if net.attack and net.hit then
+        local stun = char:FindFirstChild("Stun")
+        if stun and stun.Value ~= 0 then return true end
+        local list = collectHits(root)
+        if not list then return true end
+        local ok = pcall(function()
+            net.attack:FireServer(0)
+            local first = table.remove(list, 1)
+            net.hit:FireServer(first[2], list)
+        end)
+        if ok then return true end
+    end
+
+    -- respaldo: controlador de combate
     local c = getController()
     if not c then return false end
-    local ok = pcall(function()
+    return (pcall(function()
         c.hitboxMagnitude = Core.REACH
         c.timeToNextAttack = 0
         c.attacking = false
@@ -179,8 +236,7 @@ function Core.punch()
         c.blocking = false
         c.timeToNextBlock = 0
         if c.attack then c:attack() end
-    end)
-    return ok
+    end))
 end
 
 -- ───────── bring: junta mobs del mismo tipo bajo el objetivo ─────────
@@ -237,24 +293,46 @@ function Core.bring(target, count, range)
     end
 end
 
--- Buso Haki: se activa una vez por personaje (el remote "Buso" alterna, así que no se repite)
-local busoChar = nil
+-- Buso Haki: revisa que esté activo y lo reactiva si lo apagan.
+-- El remote "Buso" alterna, así que solo se llama cuando de verdad está apagado
+-- y con espera de 2 seg para no apagarlo por error mientras replica.
+local busoOn, busoBusy, busoLast, alive = false, false, 0, true
+
+local function busoActive(char)
+    if char:FindFirstChild("HasBuso") then return true end
+    for _, c in ipairs(char:GetChildren()) do
+        if string.match(c.Name, "_BusoLayer1") then return true end
+    end
+    return false
+end
+
 function Core.buso()
+    if busoBusy or os.clock() - busoLast < 2 then return end
     local char = plr.Character
-    if not char or char == busoChar then return end
-    busoChar = char
-    if char:FindFirstChild("HasBuso") then return end -- ya está activo
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 or busoActive(char) then return end
+    busoBusy, busoLast = true, os.clock()
     task.spawn(function()
         pcall(function()
-            local RS = game:GetService("ReplicatedStorage")
             RS:WaitForChild("Remotes"):WaitForChild("CommF_"):InvokeServer("Buso")
         end)
+        busoLast = os.clock()
+        busoBusy = false
     end)
 end
 
+function Core.autoBuso(on) busoOn = on and true or false end
+
+task.spawn(function()
+    while alive do
+        if busoOn then Core.buso() end
+        task.wait(1)
+    end
+end)
+
 function Core.destroy()
     for _, c in pairs(conns) do c:Disconnect() end
-    noclipOn, stunOn, holding = false, false, false
+    noclipOn, stunOn, holding, busoOn, alive = false, false, false, false, false
     _G.DS_CORE = nil
 end
 
