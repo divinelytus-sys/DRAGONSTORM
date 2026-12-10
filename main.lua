@@ -13,6 +13,8 @@
 -- (rama main) antes de ejecutar main.lua en el juego.
 
 local BASE = "https://raw.githubusercontent.com/divinelytus-sys/DRAGONSTORM/refs/heads/main/"
+local MAIN_VERSION = "dojo-mem v3"
+print("[Main] versión: " .. MAIN_VERSION)
 
 local CFG = {
     BREATH        = "Dragon Claw",   -- nombre interno de Dragon Breath
@@ -126,7 +128,8 @@ end
 -- ───────── carga de módulos ─────────
 local function run(name)
     local url = BASE .. name .. ".lua"
-    local okG, src = pcall(function() return game:HttpGet(url) end)
+    -- ?t= evita que raw.githubusercontent.com entregue una versión vieja en caché
+    local okG, src = pcall(function() return game:HttpGet(url .. "?t=" .. tostring(os.time())) end)
     if not okG or type(src) ~= "string" or src:sub(1, 3) == "404" then
         warn("[Main] no pude descargar " .. url)
         warn("[Main] revisa que " .. name .. ".lua exista en GitHub (rama main).")
