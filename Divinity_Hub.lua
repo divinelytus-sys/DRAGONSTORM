@@ -401,6 +401,14 @@ local function noCollide(mob)
 end
 Core.noCollide = noCollide
 
+local ncStamp = setmetatable({}, { __mode = "k" })
+local function noCollideOnce(mob)
+	local t = ncStamp[mob]
+	if t and os.clock() - t < 3 then return end
+	ncStamp[mob] = os.clock()
+	noCollide(mob)
+end
+
 local pinned, center, centerFor = {}, nil, nil
 local simSet = false
 
@@ -419,7 +427,7 @@ function Core.bring(target, count, range)
 		pcall(function() sethiddenproperty(plr, "SimulationRadius", 5000) end)
 	end
 
-	noCollide(target)
+	noCollideOnce(target)
 	if centerFor ~= target then
 		centerFor, center, pinned = target, tr.CFrame, {}
 		ignored = setmetatable({}, { __mode = "k" })
@@ -434,7 +442,7 @@ function Core.bring(target, count, range)
 				local b = brought[e]
 				if not b then
 					brought[e] = { t = os.clock(), hp = h.Health }
-					noCollide(e)
+					noCollideOnce(e)
 				elseif os.clock() - b.t > 2.5 then
 					if h.Health >= b.hp then ignored[e] = true else b.t, b.hp = os.clock(), h.Health end
 				end
@@ -581,7 +589,10 @@ local function addUniquePos(list, pos, minDist)
 	list[#list + 1] = pos
 end
 
+local spawnCache = {}
 function Core.findSpawns(mob)
+	local cached = spawnCache[mob]
+	if cached and (#cached.list > 0 or os.clock() - cached.t < 30) then return cached.list end
 	local list = {}
 	local origin = workspace:FindFirstChild("_WorldOrigin")
 	local spawns = origin and origin:FindFirstChild("EnemySpawns")
@@ -595,6 +606,7 @@ function Core.findSpawns(mob)
 			if p:IsA("BasePart") and cleanName(p.Name) == mob then addUniquePos(list, p.Position, 40) end
 		end
 	end
+	spawnCache[mob] = { list = list, t = os.clock() }
 	return list
 end
 
@@ -640,7 +652,7 @@ end
 local chocCache, chocT = nil, -10
 function Core.chocolate()
 	if not THIRD_SEA[game.PlaceId] then return end
-	if os.clock() - chocT > 5 then
+	if os.clock() - chocT > 30 then
 		chocT = os.clock()
 		local mob, pos = Core.levelMob(Core.CHOCOLATE)
 		local spawns = mob and Core.chocolateSpawns() or nil
@@ -1578,12 +1590,14 @@ end)
 local isOpen = true
 local fullSize = MainFrame.Size
 local SAVE_FILE = "DivinityHub_Settings.json"
+local wantAuto = false         -- lo que dejaste en AUTO (ON/OFF), aunque main se detenga solo
+local loadingSettings = true   -- no guardar mientras se cargan los ajustes
 
 local function saveSettings()
-	if not writefile then return end
+	if not writefile or loadingSettings then return end
 	local p = MainFrame.Position
 	local data = {
-		running     = State.Running and true or false,
+		running     = wantAuto and true or false,
 		tweenSpeed  = tonumber(State.TweenSpeed) or DEFAULT_SPEED,
 		autoMarines = State.AutoMarines and true or false,
 		antiAFK     = State.AntiAFK and true or false,
@@ -1626,7 +1640,7 @@ local function loadSettings()
 	end
 	if type(data.autoMarines) == "boolean" then State.AutoMarines = data.autoMarines end
 	if type(data.antiAFK) == "boolean" then State.AntiAFK = data.antiAFK end
-	if type(data.running) == "boolean" then autoResume = data.running end
+	if type(data.running) == "boolean" then autoResume = data.running wantAuto = data.running end
 	if type(data.pos) == "table" and #data.pos == 4 then
 		pcall(function()
 			MainFrame.Position = UDim2.new(data.pos[1], data.pos[2], data.pos[3], data.pos[4])
@@ -1636,6 +1650,9 @@ local function loadSettings()
 end
 
 loadSettings()
+loadingSettings = false
+if not writefile then warn("[Divinity Hub] Tu ejecutor no tiene writefile: los ajustes no se pueden guardar") end
+saveSettings()
 Core.autoTeam(State.AutoMarines)
 RefreshHUD()
 
@@ -1727,6 +1744,7 @@ end
 
 StartBtn.MouseButton1Click:Connect(function()
 	State.Running = not State.Running
+	wantAuto = State.Running
 	if State.Running then StartDragonstorm() else StopDragonstorm() end
 	RefreshHUD()
 	saveSettings()

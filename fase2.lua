@@ -21,7 +21,7 @@ local CFG = {
     PULL_COUNT    = 4,   -- cuántos mobs cercanos se juntan a la vez
     PULL_RANGE    = 150, -- radio máximo para juntar mobs
     RELOCATE_AFTER = 10, -- seg sin mobs cerca antes de moverse a otro punto
-    PLAN_EVERY    = 8,   -- seg entre recalcular la misión/objetivo
+    PLAN_EVERY    = 30,  -- seg entre recalcular la misión/objetivo
 }
 
 local Players  = game:GetService("Players")
