@@ -188,7 +188,7 @@ local function step()
     if not questText or os.clock() - lastRefresh > CFG.REFRESH then
         refreshQuest()
         if not _G.DH_RUN then return end
-        if not questText then return end
+        if not questText then task.wait(2) return end -- NPC no encontrado / sin texto: no martillar
     end
 
     local text = questText
@@ -223,8 +223,13 @@ local function step()
         end
         return
     else
-        -- misión desconocida: vuelve al NPC
+        -- misión desconocida: avisa UNA vez por texto y revisa de nuevo más tarde
+        if text ~= _G.DH_UNKNOWN_SEEN then
+            _G.DH_UNKNOWN_SEEN = text
+            warn("[Hunter] misión no soportada: " .. tostring(text))
+        end
         questText = nil
+        task.wait(3)
         return
     end
 

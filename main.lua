@@ -278,7 +278,13 @@ local function state()
     local goal      = q and q.goal or 0
 
     if q and q.failed then failN = failN + 1 else failN = 0 end
-    if target then noQuest = 0 elseif not (q and q.failed) then noQuest = noQuest + 1 end
+    if target then
+        noQuest = 0
+    elseif not (q and q.failed) or failN >= 10 then
+        -- sin quest de verdad, o la lectura lleva 10 intentos sin respuesta (el servidor
+        -- probablemente contesta nil en cooldown): cuenta como "sin quest"
+        noQuest = noQuest + 1
+    end
 
     if target and goal > 0 and progress >= goal then
         return "claim", ("Quest %s completa. Reclamando cinturón..."):format(target)
@@ -578,6 +584,7 @@ task.spawn(function()
     end
 
     stopAll()
+    pcall(function() if _G.DS_CORE and _G.DS_CORE.disable then _G.DS_CORE.disable(true) end end)
     local st = _G.DS_STATE or {}
     if st.step ~= "done" then
         _G.DS_STATE = { step = st.step or "idle", label = st.label or "Detenido", msg = st.msg or "",

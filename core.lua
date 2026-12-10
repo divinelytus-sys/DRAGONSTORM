@@ -99,13 +99,21 @@ end)
 function Core.noclip(on) noclipOn = on and true or false end
 function Core.antiStun(on) stunOn = on and true or false end
 
+-- Contador: cuando main cambia de módulo, el módulo viejo termina su ciclo y llama
+-- Core.disable() DESPUÉS de que el nuevo ya hizo Core.enable(); sin contador eso apagaba
+-- noclip / anti-stun / hover del módulo nuevo (se quedaba quieto o sin atravesar paredes).
+local enableN = 0
+
 function Core.enable()
+    enableN = enableN + 1
     Core.noclip(true)
     Core.antiStun(true)
     Core.autoBuso(true)
 end
 
-function Core.disable()
+function Core.disable(force)
+    if force then enableN = 0 else enableN = math.max(0, enableN - 1) end
+    if enableN > 0 then return end
     Core.noclip(false)
     Core.antiStun(false)
     Core.autoBuso(false)
