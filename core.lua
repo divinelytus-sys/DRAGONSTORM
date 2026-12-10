@@ -174,8 +174,8 @@ end
 -- dentro de REACH con RegisterHit. Así el golpe ignora la hitbox normal.
 -- Si los remotes no cargan, usa el controlador viejo como respaldo.
 Core.REACH = 55
-Core.ATTACK_SPEED = 1.5 -- velocidad de golpes: 1 = normal, 1.5 = 50% más rápido (más alto = más riesgo de kick)
-Core.BASE_DELAY = 0.3   -- seg entre golpes a velocidad 1
+Core.ATTACK_SPEED = 1 -- velocidad de golpes: 1 = normal, 1.5 = 50% más rápido (más alto = más riesgo de kick)
+Core.BASE_DELAY = 0.4   -- seg entre golpes a velocidad 1
 local lastHit = 0
 local net = {}
 task.spawn(function()
