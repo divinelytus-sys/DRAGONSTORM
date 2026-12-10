@@ -198,6 +198,29 @@ local function hasDragonstorm()
     return false
 end
 
+-- Blaze Embers / Volcanic Magnet. Solo se llama en dos casos:
+--   full=true  -> el Dojo está en cooldown (sin quest): se aprovecha para juntar todo (45, o 30 si ya hay Magnet)
+--   full=false -> toca el volcán (Prehistoric): solo lo necesario para tener el Magnet (15 Embers)
+-- Devuelve (estado, mensaje) o nil si no hace falta nada.
+local function emberStep(C, full)
+    local magnet = C.findItem("Volcanic Magnet")
+    local need
+    if full then
+        need = magnet and CFG.EMBERS_CRAFT or (CFG.EMBERS_CRAFT + CFG.EMBERS_MAGNET)
+    else
+        need = magnet and 0 or CFG.EMBERS_MAGNET
+    end
+    if embers() < need then
+        _G.DS_EMBER_TARGET = need
+        return "fase_dragon_hunter",
+            ("Farmando Blaze Embers con el Dragon Hunter: %d/%d..."):format(embers(), need)
+    end
+    if not magnet then
+        return "fase_magnet",
+            ("Crafteando Volcanic Magnet (Scrap %d/10, Embers %d/15)..."):format(scrap(), embers())
+    end
+end
+
 local function state()
     local C = _G.DS_CORE
     if not C then return "core_missing", "core.lua no se cargó." end
@@ -280,6 +303,7 @@ local function state()
     if q and q.failed then failN = failN + 1 else failN = 0 end
     if target then
         noQuest = 0
+        _G.DS_CD_LOGGED = nil
     elseif not (q and q.failed) or failN >= 10 then
         -- sin quest de verdad, o la lectura lleva 10 intentos sin respuesta (el servidor
         -- probablemente contesta nil en cooldown): cuenta como "sin quest"
@@ -299,6 +323,8 @@ local function state()
 
     -- 7b) Black: completar el evento Prehistoric y juntar 3 DinoBones nuevos
     if target == "Black" then
+        local st, em = emberStep(C, false)   -- el Magnet hace falta para encontrar la isla
+        if st then return st, em end
         _G.DS_PH_KEEP  = true
         _G.DS_PH_EGGS  = 0
         _G.DS_BLACK_BASE = _G.DS_BLACK_BASE or bones() -- se fija UNA vez (antes la meta subía con cada hueso)
@@ -334,17 +360,16 @@ local function state()
 
     if ownedRank == 0 then ownedRank = 2 end
 
-    -- 8-9) Blaze Embers + Volcanic Magnet (solo si el Dojo NO tiene quest disponible)
-    local magnet    = C.findItem("Volcanic Magnet")
-    local emberNeed = magnet and CFG.EMBERS_CRAFT or (CFG.EMBERS_CRAFT + CFG.EMBERS_MAGNET)
-    if ownedRank >= 2 and embers() < emberNeed then
-        _G.DS_EMBER_TARGET = emberNeed
-        return "fase_dragon_hunter",
-            ("Farmando Blaze Embers con el Dragon Hunter: %d/%d..."):format(embers(), emberNeed)
+    -- 8-9) COOLDOWN del Dojo (sin quest confirmada): aprovechar para Blaze Embers + Magnet
+    if not _G.DS_CD_LOGGED then
+        _G.DS_CD_LOGGED = true
+        local okj, js = pcall(function() return game:GetService("HttpService"):JSONEncode(q and q.raw) end)
+        print("[Main] Dojo sin quest (cooldown). Respuesta del servidor:", okj and js or tostring(q and q.raw))
     end
-    if ownedRank >= 2 and not magnet then
-        return "fase_magnet",
-            ("Crafteando Volcanic Magnet (Scrap %d/10, Embers %d/15)..."):format(scrap(), embers())
+    if ownedRank >= 2 then
+        -- con Black ya no hay más cinturones que esperar: solo lo necesario para el Magnet
+        local st, em = emberStep(C, owned ~= "Black")
+        if st then return st, em end
     end
 
     if owned and owned ~= "Black" then
@@ -364,6 +389,8 @@ local function state()
     -- 11) Prehistoric: 2 Dragon Eggs + 10 Dinosaur Bones
     local e, b = eggs(), bones()
     if e < CFG.EGGS or b < CFG.BONES then
+        local st, em = emberStep(C, false)   -- Magnet antes de navegar al volcán
+        if st then return st, em end
         _G.DS_PH_KEEP  = false
         _G.DS_PH_EGGS  = CFG.EGGS
         _G.DS_PH_BONES = CFG.BONES
@@ -371,7 +398,14 @@ local function state()
             ("Prehistoric: Eggs %d/%d, Bones %d/%d..."):format(e, CFG.EGGS, b, CFG.BONES)
     end
 
-    -- 12-13) craft
+    -- 12) Embers para el craft (solo ahora que ya se hizo el volcán)
+    if embers() < CFG.EMBERS_CRAFT then
+        _G.DS_EMBER_TARGET = CFG.EMBERS_CRAFT
+        return "fase_dragon_hunter",
+            ("Farmando Blaze Embers para el craft: %d/%d..."):format(embers(), CFG.EMBERS_CRAFT)
+    end
+
+    -- 13) craft
     if _G.DS_CRAFT_NEEDS_MANUAL then
         return "craft_manual",
             "El craft de Dragonstorm falló. Revisa Red Belt, materiales y el nombre del item; luego vuelve a ejecutar main."
