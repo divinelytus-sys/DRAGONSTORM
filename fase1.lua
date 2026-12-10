@@ -2,7 +2,7 @@
 -- Ligero: sin GUI, un solo loop, render 3D apagado (opcional)
 -- Para parar: _G.DS_RUN = false
 
-if _G.DS_LOADED then _G.DS_RUN = false task.wait(0.5) end
+if _G.DS_LOADED then _G.DS_RUN = false task.wait(0.25) end
 _G.DS_LOADED = true
 _G.DS_RUN = true
 
@@ -10,11 +10,9 @@ local CFG = {
     TOOL      = "Dragon Claw",   -- nombre en código de Dragon Breath
     TARGET    = 400,             -- maestría meta de Dragon Breath
     SKILLS    = {Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V},
-    USE_SKILLS = false,   -- false = solo clics (farm de mobs); true = también Z X C V (eventos marítimos)
-    HEIGHT    = 9,               -- altura sobre el enemigo
-    SPEED     = 150,             -- velocidad del tween (studs/s)
-    HITBOX    = 60,              -- tamaño de la hitbox del enemigo (0 = no tocar)
-    NO_RENDER = false,            -- apaga el render 3D (menos lag/batería)
+    HEIGHT    = 7,               -- altura sobre el enemigo
+    SPEED     = 250,             -- velocidad del tween (studs/s)
+    NO_RENDER = true,            -- apaga el render 3D (menos lag/batería)
 }
 
 local Players  = game:GetService("Players")
@@ -89,7 +87,6 @@ local function step()
     if not alive then target = nearest(root) return end
 
     local tr = target.HumanoidRootPart
-    if _G.DS_CORE and CFG.HITBOX > 0 then _G.DS_CORE.hitbox(target, CFG.HITBOX) end
     local dist = (root.Position - tr.Position).Magnitude
 
     -- ir hacia el enemigo
@@ -106,16 +103,16 @@ local function step()
     end
 
     -- quedarse encima mirando al enemigo
-    local pos = tr.Position + Vector3.new(0, CFG.HEIGHT, 0)
-    root.CFrame = CFrame.lookAt(pos, tr.Position)
-    root.AssemblyLinearVelocity = Vector3.zero
+    if _G.DS_CORE then
+        _G.DS_CORE.hover(tr, CFG.HEIGHT)
+    else
+        root.CFrame = CFrame.lookAt(tr.Position + Vector3.new(0, CFG.HEIGHT, 0), tr.Position)
+        root.AssemblyLinearVelocity = Vector3.zero
+    end
 
     -- atacar
-    -- el golpe lo da el fast attack de core (clics); las skills solo si USE_SKILLS = true
-    if not _G.DS_CORE then VUser:ClickButton1(Vector2.new()) end
-    if CFG.USE_SKILLS then
-        for _, k in ipairs(CFG.SKILLS) do press(k) end
-    end
+    VUser:ClickButton1(Vector2.new())
+    for _, k in ipairs(CFG.SKILLS) do press(k) end
 end
 
 if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(false) end) end

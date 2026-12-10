@@ -8,8 +8,7 @@ local CFG = {
     TALON  = "Dragon Talon",
     GOAL_BREATH = 400,
     GOAL_TALON  = 500,
-    BONES_PER_TRY = 50,       -- huesos por intercambio
-    CHECK_EVERY = 20,         -- cada cuántos seg revisa el progreso
+    CHECK_EVERY = 0.2,        -- cada cuántos seg revisa el progreso
 }
 
 _G.DS_MAIN = false
@@ -50,12 +49,10 @@ local function hasEssence()
     return false
 end
 
-local function bones()
-    local ok, r = pcall(function() return CommF:InvokeServer("Bones", "Check") end)
-    return ok and tonumber(r) or nil
-end
+-- se revisa una sola vez; después lo actualiza fase_huesos al conseguirla
+_G.DS_ESSENCE = hasEssence()
 
--- en qué paso estás
+-- en qué paso estás (solo lecturas baratas)
 local function state()
     if tool("Dragonstorm") then return "listo" end
 
@@ -69,18 +66,15 @@ local function state()
     if not breath then return "sin_breath" end
     if mastery(breath) < CFG.GOAL_BREATH then return "fase1" end
 
-    if hasEssence() then return "comprar_talon" end
-
-    local b = bones()
-    if b and b < CFG.BONES_PER_TRY then return "fase_huesos" end
-    return "fase_fire_essence"
+    if _G.DS_ESSENCE then return "comprar_talon" end
+    return "fase_huesos"
 end
 
 local function stopAll()
     _G.DS_RUN = false
     _G.FE_RUN = false
     _G.HU_RUN = false
-    task.wait(0.6)
+    task.wait(0.15)
 end
 
 local function run(name)
@@ -108,7 +102,7 @@ local MESSAGES = {
 run("core") -- vuelo + noclip + anti stun para los módulos
 
 task.spawn(function()
-    local current
+    local current, talonFails = nil, 0
     while _G.DS_MAIN do
         local s = state()
         if s ~= current then
@@ -120,6 +114,21 @@ task.spawn(function()
                 if s ~= "sin_breath" then break end
             else
                 run(s)
+                if s == "comprar_talon" then
+                    for _ = 1, 15 do -- espera hasta 3 seg, pero sale apenas aparezca
+                        if tool(CFG.TALON) then break end
+                        task.wait(0.2)
+                    end
+                    if not tool(CFG.TALON) then
+                        talonFails = talonFails + 1
+                        if talonFails >= 3 then
+                            warn("[Main] No pude comprar Dragon Talon (revisa Beli, Fragmentos y la Fire Essence)")
+                            break
+                        end
+                        _G.DS_ESSENCE = hasEssence()
+                        current = nil -- vuelve a evaluar
+                    end
+                end
             end
         end
         task.wait(CFG.CHECK_EVERY)
