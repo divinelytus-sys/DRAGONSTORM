@@ -729,9 +729,9 @@ function Core.dojoQuest(force)
     local res = Core.dojo("RequestQuest")
     if res == nil then
         -- el remoto falló o no respondió: NO es lo mismo que "sin quest".
-        -- Conserva la última quest válida (30 s) y reintenta en ~1 s.
+        -- Conserva la última quest válida (10 s) y reintenta en ~1 s.
         questCacheT = os.clock() - 1
-        if questCacheV and questCacheV.target and os.clock() - questGoodT < 30 then
+        if questCacheV and questCacheV.target and os.clock() - questGoodT < 10 then
             return questCacheV
         end
         return { target = nil, owned = _G.DS_BELT_OWNED, failed = true }
@@ -746,12 +746,16 @@ function Core.dojoQuest(force)
             progress = tonumber(q.Progress) or 0,
             goal     = tonumber(q.Goal) or 0,
             owned    = BELT_PREV[target],
+            raw      = res,
         }
     else
         questCacheV = { target = nil, owned = _G.DS_BELT_OWNED, raw = res }
     end
     return questCacheV
 end
+
+-- borra la caché de la quest (la usa fase3 cuando el servidor dice que no hay misión)
+function Core.dojoReset() questCacheT, questCacheV = -10, nil end
 
 -- Reclama la quest del Dojo si ya está completa. Devuelve true si reclamó.
 function Core.claimDojo()

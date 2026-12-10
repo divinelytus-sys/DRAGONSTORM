@@ -416,6 +416,12 @@ if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(false) end) 
 Core.enable()
 
 local mode, lastPoll, lastBelt = "quest", 0, nil
+local noQuestTries = 0
+
+local function dump(v)
+    local ok, js = pcall(function() return game:GetService("HttpService"):JSONEncode(v) end)
+    return ok and js or tostring(v)
+end
 
 local function stop(msg, blocked)
     _G.DJ_RUN = false
@@ -430,9 +436,18 @@ local function questStep()
     local q = dojo("RequestQuest")
     local quest = type(q) == "table" and q.Quest
     if not quest then
+        -- una lectura vacía puntual no es "cooldown": reintentar antes de rendirse
+        noQuestTries = noQuestTries + 1
+        if noQuestTries < 4 then task.wait(1) return end
+        noQuestTries = 0
+        print("[Dojo] respuesta SIN Quest:", dump(q))
+        if Core.dojoReset then Core.dojoReset() end
+        _G.DS_DOJO_NOQUEST_AT = os.clock()   -- main lo lee y deja de insistir con fase3 un rato
         stop("El Dojo Trainer no tiene misión disponible (cooldown de 12h o ya terminaste).")
         return
     end
+    noQuestTries = 0
+    _G.DS_DOJO_NOQUEST_AT = nil
 
     if quest.Progress and quest.Goal and quest.Progress >= quest.Goal then
         print("[Dojo] misión completa, reclamando:", quest.BeltName)
