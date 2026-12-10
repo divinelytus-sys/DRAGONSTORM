@@ -520,7 +520,7 @@ task.spawn(function()
     end
 
     stopAll()
-    local st = _G.DS_STATE or {}
+local st = _G.DS_STATE or {}
     if st.step ~= "done" then
         _G.DS_STATE = { step = st.step or "idle", label = st.label or "Detenido", msg = st.msg or "",
             progress = st.progress or 0, target = "", status = st.status or "main detenido",
@@ -529,3 +529,4 @@ task.spawn(function()
             bones = st.bones or 0, scrap = st.scrap or 0, belt = st.belt or "NO", tether = st.tether or false }
     end
     print("[Main] detenido.")
+end)
