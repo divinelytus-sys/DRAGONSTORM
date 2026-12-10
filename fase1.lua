@@ -10,9 +10,11 @@ local CFG = {
     TOOL      = "Dragon Claw",   -- nombre en código de Dragon Breath
     TARGET    = 400,             -- maestría meta de Dragon Breath
     SKILLS    = {Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V},
+    USE_SKILLS  = false, -- false = solo golpes normales, true = también skills
+    CLICK_DELAY = 0.06,  -- seg entre golpes
     HEIGHT    = 7,               -- altura sobre el enemigo
-    SPEED     = 250,             -- velocidad del tween (studs/s)
-    NO_RENDER = true,            -- apaga el render 3D (menos lag/batería)
+    SPEED     = 225,             -- velocidad del tween (studs/s)
+    NO_RENDER = false,  -- true = pantalla negra (menos lag/batería)
 }
 
 local Players  = game:GetService("Players")
@@ -60,7 +62,10 @@ end
 
 local target
 
+local attacking = false
+
 local function step()
+    attacking = false
     local char = plr.Character
     local hum  = char and char:FindFirstChildOfClass("Humanoid")
     local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -111,9 +116,20 @@ local function step()
     end
 
     -- atacar
-    VUser:ClickButton1(Vector2.new())
-    for _, k in ipairs(CFG.SKILLS) do press(k) end
+    if _G.DS_CORE then _G.DS_CORE.buso() end
+    attacking = true
+    if CFG.USE_SKILLS then
+        for _, k in ipairs(CFG.SKILLS) do press(k) end
+    end
 end
+
+-- golpes rápidos, aparte del loop principal
+task.spawn(function()
+    while _G.DS_RUN do
+        if attacking then VUser:ClickButton1(Vector2.new()) end
+        task.wait(CFG.CLICK_DELAY)
+    end
+end)
 
 if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(false) end) end
 if _G.DS_CORE then _G.DS_CORE.enable() end

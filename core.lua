@@ -150,6 +150,21 @@ function Core.flyTo(pos, speed, shouldStop)
     return done
 end
 
+-- Buso Haki: se activa una vez por personaje (el remote "Buso" alterna, así que no se repite)
+local busoChar = nil
+function Core.buso()
+    local char = plr.Character
+    if not char or char == busoChar then return end
+    busoChar = char
+    if char:FindFirstChild("HasBuso") then return end -- ya está activo
+    task.spawn(function()
+        pcall(function()
+            local RS = game:GetService("ReplicatedStorage")
+            RS:WaitForChild("Remotes"):WaitForChild("CommF_"):InvokeServer("Buso")
+        end)
+    end)
+end
+
 function Core.destroy()
     for _, c in pairs(conns) do c:Disconnect() end
     noclipOn, stunOn, holding = false, false, false

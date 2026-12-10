@@ -11,11 +11,13 @@ _G.HU_RUN = true
 local CFG = {
     TOOLS         = {"Dragon Talon", "Dragon Claw"}, -- estilo a usar (el primero que tengas)
     SKILLS        = {Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V},
+    USE_SKILLS  = false, -- false = solo golpes normales, true = también skills
+    CLICK_DELAY = 0.06,  -- seg entre golpes
     HEIGHT        = 7,      -- altura sobre el enemigo
-    SPEED         = 250,    -- velocidad de vuelo (studs/s)
+    SPEED         = 225,    -- velocidad de vuelo (studs/s)
     BRING         = true,   -- junta los mobs del mismo tipo bajo ti (false = apagado)
     BRING_RANGE   = 300,
-    NO_RENDER     = true,   -- apaga el render 3D
+    NO_RENDER     = false,  -- true = pantalla negra (menos lag/batería)
     BONES_PER_TRY = 50,     -- huesos por intercambio
     MAX_TRIES     = 10,     -- intentos por ventana (el juego da 10 cada 2h)
     COOLDOWN      = 7230,   -- seg de la ventana (2h + 30s)
@@ -170,7 +172,10 @@ end
 
 local target, zone = nil, 1
 
+local attacking = false
+
 local function step()
+    attacking = false
     local char = plr.Character
     local hum  = char and char:FindFirstChildOfClass("Humanoid")
     local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -221,9 +226,20 @@ local function step()
         root.AssemblyLinearVelocity = Vector3.zero
     end
 
-    VUser:ClickButton1(Vector2.new())
-    for _, k in ipairs(CFG.SKILLS) do press(k) end
+    if _G.DS_CORE then _G.DS_CORE.buso() end
+    attacking = true
+    if CFG.USE_SKILLS then
+        for _, k in ipairs(CFG.SKILLS) do press(k) end
+    end
 end
+
+-- golpes rápidos, aparte del loop principal
+task.spawn(function()
+    while _G.HU_RUN do
+        if attacking then VUser:ClickButton1(Vector2.new()) end
+        task.wait(CFG.CLICK_DELAY)
+    end
+end)
 
 if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(false) end) end
 if _G.DS_CORE then _G.DS_CORE.enable() end
