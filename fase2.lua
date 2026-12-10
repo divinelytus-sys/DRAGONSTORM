@@ -12,7 +12,10 @@ local CFG = {
     SKILLS    = {Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V},
     USE_SKILLS  = false, -- false = solo golpes normales, true = también skills
     CLICK_DELAY = 0.06,  -- seg entre golpes
-    HEIGHT    = 7,               -- altura sobre el enemigo
+    BRING       = true,  -- junta mobs del mismo tipo bajo el objetivo
+    BRING_COUNT = 5,
+    BRING_RANGE = 250,
+    HEIGHT    = 20,               -- altura sobre el enemigo
     SPEED     = 225,             -- velocidad del tween (studs/s)
     NO_RENDER = false,  -- true = pantalla negra (menos lag/batería)
 }
@@ -108,6 +111,8 @@ local function step()
     end
 
     -- quedarse encima mirando al enemigo
+    if CFG.BRING and _G.DS_CORE then _G.DS_CORE.bring(target, CFG.BRING_COUNT, CFG.BRING_RANGE) end
+
     if _G.DS_CORE then
         _G.DS_CORE.hover(tr, CFG.HEIGHT)
     else
@@ -126,7 +131,11 @@ end
 -- golpes rápidos, aparte del loop principal
 task.spawn(function()
     while _G.DS_RUN do
-        if attacking then VUser:ClickButton1(Vector2.new()) end
+        if attacking then
+            if not (_G.DS_CORE and _G.DS_CORE.punch()) then
+                VUser:ClickButton1(Vector2.new())
+            end
+        end
         task.wait(CFG.CLICK_DELAY)
     end
 end)

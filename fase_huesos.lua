@@ -13,10 +13,11 @@ local CFG = {
     SKILLS        = {Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V},
     USE_SKILLS  = false, -- false = solo golpes normales, true = también skills
     CLICK_DELAY = 0.06,  -- seg entre golpes
-    HEIGHT        = 7,      -- altura sobre el enemigo
+    HEIGHT        = 20,      -- altura sobre el enemigo
     SPEED         = 225,    -- velocidad de vuelo (studs/s)
     BRING         = true,   -- junta los mobs del mismo tipo bajo ti (false = apagado)
-    BRING_RANGE   = 300,
+    BRING_COUNT = 5,      -- cuántos mobs junta
+    BRING_RANGE   = 250,
     NO_RENDER     = false,  -- true = pantalla negra (menos lag/batería)
     BONES_PER_TRY = 50,     -- huesos por intercambio
     MAX_TRIES     = 10,     -- intentos por ventana (el juego da 10 cada 2h)
@@ -217,7 +218,10 @@ local function step()
         return
     end
 
-    if CFG.BRING then bring(target, tr) end
+    if CFG.BRING then
+        if _G.DS_CORE then _G.DS_CORE.bring(target, CFG.BRING_COUNT, CFG.BRING_RANGE)
+        else bring(target, tr) end
+    end
 
     if _G.DS_CORE then
         _G.DS_CORE.hover(tr, CFG.HEIGHT)
@@ -236,7 +240,11 @@ end
 -- golpes rápidos, aparte del loop principal
 task.spawn(function()
     while _G.HU_RUN do
-        if attacking then VUser:ClickButton1(Vector2.new()) end
+        if attacking then
+            if not (_G.DS_CORE and _G.DS_CORE.punch()) then
+                VUser:ClickButton1(Vector2.new())
+            end
+        end
         task.wait(CFG.CLICK_DELAY)
     end
 end)

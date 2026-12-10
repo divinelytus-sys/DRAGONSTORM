@@ -150,6 +150,93 @@ function Core.flyTo(pos, speed, shouldStop)
     return done
 end
 
+-- ───────── golpes rápidos (usa el propio sistema de combate del juego) ─────────
+-- hitboxMagnitude = alcance del golpe; así pega desde más arriba
+local combat = nil
+local function getController()
+    if not combat then
+        pcall(function()
+            local old = require(plr:WaitForChild("PlayerScripts"):WaitForChild("CombatFramework"))
+            local getups = (getgenv and getgenv().getupvalues) or (debug and debug.getupvalues)
+            if type(getups) == "function" then
+                local ups = getups(old)
+                combat = ups and ups[2]
+            end
+        end)
+    end
+    return combat and combat.activeController
+end
+
+Core.REACH = 55
+function Core.punch()
+    local c = getController()
+    if not c then return false end
+    local ok = pcall(function()
+        c.hitboxMagnitude = Core.REACH
+        c.timeToNextAttack = 0
+        c.attacking = false
+        c.increment = 3
+        c.blocking = false
+        c.timeToNextBlock = 0
+        if c.attack then c:attack() end
+    end)
+    return ok
+end
+
+-- ───────── bring: junta mobs del mismo tipo bajo el objetivo ─────────
+local ignored = setmetatable({}, {__mode = "k"})
+local brought = setmetatable({}, {__mode = "k"})
+
+local function owns(part)
+    local ok, r = pcall(function() return isnetworkowner(part) end)
+    if ok and r ~= nil then return r end
+    return part.ReceiveAge == 0
+end
+
+local function noCollide(mob)
+    for _, p in ipairs(mob:GetDescendants()) do
+        if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end
+    end
+end
+Core.noCollide = noCollide
+
+local simSet = false
+function Core.bring(target, count, range)
+    count, range = count or 5, range or 250
+    local char = plr.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local enemies = workspace:FindFirstChild("Enemies")
+    local tr = target and target:FindFirstChild("HumanoidRootPart")
+    if not (root and enemies and tr) then return end
+    if (root.Position - tr.Position).Magnitude > 60 then return end -- solo cuando ya estás cerca
+
+    if not simSet then
+        simSet = true
+        pcall(function() sethiddenproperty(plr, "SimulationRadius", math.huge) end)
+    end
+
+    noCollide(target)
+    local n = 0
+    for _, e in ipairs(enemies:GetChildren()) do
+        if n >= count then break end
+        if e ~= target and e.Name == target.Name and not ignored[e] then
+            local h, r = e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
+            if h and r and h.Health > 0 and (r.Position - tr.Position).Magnitude <= range and owns(r) then
+                local b = brought[e]
+                if not b then
+                    brought[e] = {t = os.clock(), hp = h.Health}
+                    noCollide(e)
+                elseif os.clock() - b.t > 2.5 then
+                    -- si en 2.5 seg no le bajó la vida, lo deja en paz
+                    if h.Health >= b.hp then ignored[e] = true else b.t, b.hp = os.clock(), h.Health end
+                end
+                r.CFrame = tr.CFrame * CFrame.new(math.random(0, 2), math.random(0, 2), math.random(0, 2))
+                n = n + 1
+            end
+        end
+    end
+end
+
 -- Buso Haki: se activa una vez por personaje (el remote "Buso" alterna, así que no se repite)
 local busoChar = nil
 function Core.buso()
