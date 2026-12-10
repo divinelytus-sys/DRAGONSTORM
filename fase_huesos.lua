@@ -22,6 +22,8 @@ local CFG = {
     BONES_PER_TRY = 50,     -- huesos por intercambio
     MAX_TRIES     = 10,     -- intentos por ventana (el juego da 10 cada 2h)
     COOLDOWN      = 7230,   -- seg de la ventana (2h + 30s)
+    CASTLE_CENTER = Vector3.new(-9450, 100, 6100), -- centro del Haunted Castle
+    CASTLE_RADIUS = 1800,   -- si estás más lejos que esto, vuela primero al castillo
 }
 
 local THIRD_SEA = {[7449423635] = true, [100117331123089] = true}
@@ -139,12 +141,12 @@ local function goTo(root, pos)
     tw.Completed:Wait()
 end
 
-local function nearest(root)
+local function nearest(root, only)
     local enemies = workspace:FindFirstChild("Enemies")
     if not enemies then return end
     local best, bestDist
     for _, e in ipairs(enemies:GetChildren()) do
-        if SPAWNS[e.Name] then
+        if (only and _G.DS_CORE and _G.DS_CORE.cleanName(e.Name) == only) or (not only and SPAWNS[e.Name]) then
             local h, r = e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
             if h and r and h.Health > 0 then
                 local d = (r.Position - root.Position).Magnitude
@@ -171,6 +173,38 @@ local function bring(target, tr)
     end
 end
 
+-- ───────── estilo de combate ─────────
+local blocked, fails = {}, {}
+
+local function ensureStyle(char, hum)
+    local best, owned = nil, false
+    for _, n in ipairs(CFG.TOOLS) do
+        if char:FindFirstChild(n) or plr.Backpack:FindFirstChild(n) then
+            owned = true
+            if not blocked[n] then best = n break end
+        end
+    end
+    if not best then
+        _G.HU_RUN = false
+        warn(owned and "[Huesos] No deja equipar ni Dragon Talon ni Dragon Breath, me detengo."
+            or "[Huesos] No tienes Dragon Talon ni Dragon Breath, me detengo.")
+        return false
+    end
+    if char:FindFirstChild(best) then return true end -- ya está puesto: a farmear
+
+    local t = plr.Backpack:FindFirstChild(best)
+    pcall(function() hum:EquipTool(t) end)
+    task.wait(0.4)
+    if char:FindFirstChild(best) then return true end
+
+    fails[best] = (fails[best] or 0) + 1
+    if fails[best] >= 3 then
+        blocked[best] = true
+        warn("[Huesos] No deja equipar " .. best .. ", pruebo con el siguiente estilo")
+    end
+    return false
+end
+
 local target, zone = nil, 1
 
 local attacking = false
@@ -182,31 +216,47 @@ local function step()
     local root = char and char:FindFirstChild("HumanoidRootPart")
     if not (hum and root) or hum.Health <= 0 then target = nil return end
 
-    -- equipar estilo
-    local hasTool = false
-    for _, n in ipairs(CFG.TOOLS) do
-        if char:FindFirstChild(n) then hasTool = true break end
+    -- estilo: Dragon Talon primero; si no deja, Dragon Breath; si ninguno deja, se detiene
+    if not ensureStyle(char, hum) then return end
+
+    -- dónde farmear:
+    --   · giros disponibles (menos de MAX_TRIES) -> Haunted Castle (huesos)
+    --   · giros agotados, esperando la ventana   -> Isla de Chocolate (subir nivel)
+    local mode, cMob, cPos = "castle", nil, nil
+    if tries >= CFG.MAX_TRIES and _G.DS_CORE then
+        local m, p = _G.DS_CORE.chocolate()
+        if m then mode, cMob, cPos = "choc", m, p end
     end
-    if not hasTool then
-        for _, n in ipairs(CFG.TOOLS) do
-            local t = plr.Backpack:FindFirstChild(n)
-            if t then hum:EquipTool(t) return end
-        end
+
+    if mode == "castle" and (root.Position - CFG.CASTLE_CENTER).Magnitude > CFG.CASTLE_RADIUS then
+        target = nil
+        goTo(root, SPAWNS[ORDER[zone]])
+        return
     end
 
     -- elegir enemigo
     local alive = target and target.Parent and target:FindFirstChild("Humanoid")
         and target.Humanoid.Health > 0 and target:FindFirstChild("HumanoidRootPart")
+        and ((mode == "choc" and _G.DS_CORE.cleanName(target.Name) == cMob)
+            or (mode == "castle" and SPAWNS[target.Name]))
     if not alive then
-        target = nearest(root)
+        target = nearest(root, cMob)
         if not target then
-            -- no hay mobs cargados: ir a la siguiente zona del castillo
-            local pos = SPAWNS[ORDER[zone]]
-            if (root.Position - pos).Magnitude > 40 then
-                goTo(root, pos)
+            if mode == "choc" then
+                if (root.Position - cPos).Magnitude > 80 then
+                    goTo(root, cPos)
+                else
+                    task.wait(1)
+                end
             else
-                zone = zone % #ORDER + 1
-                task.wait(1)
+                -- no hay mobs cargados: ir a la siguiente zona del castillo
+                local pos = SPAWNS[ORDER[zone]]
+                if (root.Position - pos).Magnitude > 40 then
+                    goTo(root, pos)
+                else
+                    zone = zone % #ORDER + 1
+                    task.wait(1)
+                end
             end
         end
         return
