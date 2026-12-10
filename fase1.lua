@@ -18,6 +18,7 @@ local CFG = {
     HEIGHT    = 20,               -- altura sobre el enemigo
     SPEED     = 225,             -- velocidad del tween (studs/s)
     NO_RENDER = false,  -- true = pantalla negra (menos lag/batería)
+    CHOCOLATE = true,   -- en el Third Sea con nivel 2300+, farmea en la Isla de Chocolate
 }
 
 local Players  = game:GetService("Players")
@@ -44,13 +45,13 @@ local function mastery()
     return lv and lv.Value or nil
 end
 
-local function nearest(root)
+local function nearest(root, only)
     local best, bestDist
     local folder = workspace:FindFirstChild("Enemies")
     if not folder then return end
     for _, e in ipairs(folder:GetChildren()) do
         local h, r = e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
-        if h and r and h.Health > 0 then
+        if h and r and h.Health > 0 and (not only or (_G.DS_CORE and _G.DS_CORE.cleanName(e.Name) == only)) then
             local d = (r.Position - root.Position).Magnitude
             if not bestDist or d < bestDist then best, bestDist = e, d end
         end
@@ -90,9 +91,19 @@ local function step()
     end
 
     -- elegir enemigo
+    local cMob, cPos
+    if CFG.CHOCOLATE and _G.DS_CORE then cMob, cPos = _G.DS_CORE.chocolate() end
+
     local alive = target and target.Parent and target:FindFirstChild("Humanoid")
         and target.Humanoid.Health > 0 and target:FindFirstChild("HumanoidRootPart")
-    if not alive then target = nearest(root) return end
+        and (not cMob or _G.DS_CORE.cleanName(target.Name) == cMob)
+    if not alive then
+        target = nearest(root, cMob)
+        if not target and cPos and (root.Position - cPos).Magnitude > 80 then
+            _G.DS_CORE.flyTo(CFrame.new(cPos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.SPEED, function() return not _G.DS_RUN end)
+        end
+        return
+    end
 
     local tr = target.HumanoidRootPart
     local dist = (root.Position - tr.Position).Magnitude

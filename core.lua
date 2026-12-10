@@ -158,8 +158,8 @@ end
 -- dentro de REACH con RegisterHit. Así el golpe ignora la hitbox normal.
 -- Si los remotes no cargan, usa el controlador viejo como respaldo.
 Core.REACH = 55
-Core.ATTACK_SPEED = 2 -- velocidad de golpes: 1 = normal, 1.5 = 50% más rápido (más alto = más riesgo de kick)
-Core.BASE_DELAY = 0.2   -- seg entre golpes a velocidad 1
+Core.ATTACK_SPEED = 1.5 -- velocidad de golpes: 1 = normal, 1.5 = 50% más rápido (más alto = más riesgo de kick)
+Core.BASE_DELAY = 0.3   -- seg entre golpes a velocidad 1
 local lastHit = 0
 local net = {}
 task.spawn(function()
@@ -358,6 +358,67 @@ task.spawn(function()
         task.wait(1)
     end
 end)
+
+-- ───────── Isla de Chocolate (para subir maestría de estilos) ─────────
+Core.CHOCOLATE = {["Cocoa Warrior"] = true, ["Chocolate Bar Battler"] = true}
+local THIRD_SEA = {[7449423635] = true, [100117331123089] = true}
+local EXCLUDED = {BartiloQuest = true, Trainees = true, MarineQuest = true, CitizenQuest = true}
+
+local function cleanName(n) return (tostring(n):gsub(" %p?Lv%.? %d+%p?", "")) end
+Core.cleanName = cleanName
+
+local function findSpawn(mob)
+    local origin = workspace:FindFirstChild("_WorldOrigin")
+    local spawns = origin and origin:FindFirstChild("EnemySpawns")
+    if spawns then
+        for _, p in ipairs(spawns:GetChildren()) do
+            if p:IsA("BasePart") and cleanName(p.Name) == mob then return p.Position end
+        end
+    end
+    if getnilinstances then
+        for _, p in ipairs(getnilinstances()) do
+            if p:IsA("BasePart") and cleanName(p.Name) == mob then return p.Position end
+        end
+    end
+end
+
+-- devuelve mob, posición de spawn del mob de misión más alto que tu nivel permite (filtrado por "only")
+function Core.levelMob(only)
+    local okL, level = pcall(function() return plr:WaitForChild("Data", 10):WaitForChild("Level", 10).Value end)
+    if not okL then return end
+    local okQ, Quests = pcall(function() return require(RS:WaitForChild("Quests")) end)
+    if not okQ then return end
+    local cands = {}
+    for qname, group in pairs(Quests) do
+        if not EXCLUDED[qname] then
+            for _, q in pairs(group) do
+                if type(q) == "table" and q.LevelReq and q.LevelReq <= level and q.Task then
+                    for mob, count in pairs(q.Task) do
+                        if count > 1 and (not only or only[mob]) then cands[#cands + 1] = {mob = mob, req = q.LevelReq} end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(cands, function(a, b) return a.req > b.req end)
+    for _, c in ipairs(cands) do
+        local pos = findSpawn(c.mob)
+        if pos then return c.mob, pos end
+    end
+end
+
+-- Isla de Chocolate: solo en el Third Sea y con nivel suficiente; si no, devuelve nil (farmeo normal)
+local chocCache, chocT = nil, -10
+function Core.chocolate()
+    if not THIRD_SEA[game.PlaceId] then return end
+    if os.clock() - chocT > 5 then
+        chocT = os.clock()
+        local mob, pos = Core.levelMob(Core.CHOCOLATE)
+        chocCache = mob and {mob, pos} or false
+        if mob then print("[Core] Isla de Chocolate: " .. mob) end
+    end
+    if chocCache then return chocCache[1], chocCache[2] end
+end
 
 function Core.destroy()
     for _, c in pairs(conns) do c:Disconnect() end

@@ -13,6 +13,10 @@ local CFG = {
     TRAINER_POS = Vector3.new(5868.45, 1207.78, 870.82), -- Dojo Trainer (Hydra Island)
     KILL_BELTS  = {White = true},   -- cinturones que se pasan matando mobs
     AUTO_MOB    = true,             -- true = elige el mob según tu nivel y va a su isla
+    LEVEL_FARM  = false,            -- true = mientras no tengas el nivel máximo, fuerza la Isla de Chocolate (false = cinturón blanco usa la isla de tu nivel)
+    MIN_QUEST   = 1500,             -- solo misiones de Third Sea (nivel 1500+)
+    MAX_LEVEL   = 2800,             -- nivel máximo (ajústalo si tu juego tiene otro tope)
+    CHOCOLATE   = {["Cocoa Warrior"] = true, ["Chocolate Bar Battler"] = true}, -- mobs de la Isla de Chocolate
     MOBS        = {},               -- solo si AUTO_MOB = false: nombres de mobs a farmear ({} = cualquiera)
     HEIGHT      = 20,
     SPEED       = 225,
@@ -104,7 +108,7 @@ local function findSpawn(mob)
 end
 
 -- mob de la misión de nivel más alta que tu nivel permite y que existe en este mar
-local function pickMob()
+local function pickMob(only, minReq)
     local level = getLevel()
     if not level then return nil end
     local okQ, Quests = pcall(function() return require(RS:WaitForChild("Quests")) end)
@@ -114,9 +118,9 @@ local function pickMob()
     for qname, group in pairs(Quests) do
         if not EXCLUDED[qname] then
             for _, q in pairs(group) do
-                if type(q) == "table" and q.LevelReq and q.LevelReq <= level and q.Task then
+                if type(q) == "table" and q.LevelReq and q.LevelReq <= level and q.LevelReq >= (minReq or 0) and q.Task then
                     for mob, count in pairs(q.Task) do
-                        if count > 1 then cands[#cands + 1] = {mob = mob, req = q.LevelReq} end
+                        if count > 1 and (not only or only[mob]) then cands[#cands + 1] = {mob = mob, req = q.LevelReq} end
                     end
                 end
             end
@@ -134,7 +138,12 @@ local wantedMob, spawnPos = nil, nil
 
 local function refreshMob()
     if not CFG.AUTO_MOB then return end
-    local mob, pos, level, req = pickMob()
+    local mob, pos, level, req
+    local lv = getLevel()
+    if CFG.LEVEL_FARM and lv and lv < CFG.MAX_LEVEL then
+        mob, pos, level, req = pickMob(CFG.CHOCOLATE) -- subir nivel: Isla de Chocolate
+    end
+    if not mob then mob, pos, level, req = pickMob(nil, CFG.MIN_QUEST) end
     if mob and (mob ~= wantedMob) then
         wantedMob, spawnPos = mob, pos
         print(("[Dojo] nivel %d -> farmeando %s (misión nivel %d)"):format(level, mob, req))
