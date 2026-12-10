@@ -42,11 +42,11 @@ local CommF   = RS:WaitForChild("Remotes"):WaitForChild("CommF_")
 
 -- ───────── mar / nivel ─────────
 local SEA = {
-    [2753915549]     = 1, -- First Sea
-    [85211729168715] = 1, -- First Sea (place alterno)
-    [4442272183]     = 2, -- Second Sea
-    [79091703265657] = 2, -- Second Sea (place alterno)
-    [7449423635]     = 3, -- Third Sea
+    [2753915549]      = 1, -- First Sea
+    [85211729168715]  = 1, -- First Sea (place alterno)
+    [4442272183]      = 2, -- Second Sea
+    [79091703265657]  = 2, -- Second Sea (place alterno)
+    [7449423635]      = 3, -- Third Sea
     [100117331123089] = 3, -- Third Sea (place alterno)
 }
 local function sea() return SEA[game.PlaceId] end
@@ -73,8 +73,8 @@ end
 local function hasTool(name) return tool(name) ~= nil end
 
 local function mastery(t)
-    local lv = t and t:FindFirstChild("Level")
-    return lv and tonumber(lv.Value) or 0
+    local lv = t and (t:FindFirstChild("Level") or t:FindFirstChild("Mastery"))
+    return (lv and lv:IsA("ValueBase")) and (tonumber(lv.Value) or 0) or 0
 end
 
 local function hasEssence()
@@ -100,11 +100,11 @@ local function countAny(names)
     return best
 end
 
-local function eggs()  return countAny({"Dragon Egg", "DragonEgg"}) end
-local function bones() return countAny({"Dinosaur Bone", "Dino Bone", "DinoBone", "Bone"}) end
+local function eggs()   return countAny({"Dragon Egg", "DragonEgg"}) end
+local function bones()  return countAny({"Dinosaur Bone", "Dino Bone", "DinoBone", "Bone"}) end
 local function scales() return countAny({"Dragon Scale", "Dragon Scales"}) end
 local function embers() return countAny({"Blaze Ember", "Blaze Embers"}) end
-local function scrap() return countAny({"Scrap Metal"}) end
+local function scrap()  return countAny({"Scrap Metal"}) end
 
 -- ───────── equipos ─────────
 local function joinMarines()
@@ -138,18 +138,18 @@ local function run(name)
 end
 
 local FLAGS = {
-    fase1              = "_G.DS_RUN",
-    fase2              = "_G.DS_RUN",
-    ["fase_huesos"]    = "_G.HU_RUN",
-    ["comprar_breath"] = "_G.CB_RUN",
-    ["comprar_talon"]  = "_G.CT_RUN",
-    fase3              = "_G.DJ_RUN",
-    ["fase_scales"]    = "_G.DS_SCALES_RUN",
+    fase1                  = "_G.DS_RUN",
+    fase2                  = "_G.DS_RUN",
+    ["fase_huesos"]        = "_G.HU_RUN",
+    ["comprar_breath"]     = "_G.CB_RUN",
+    ["comprar_talon"]      = "_G.CT_RUN",
+    fase3                  = "_G.DJ_RUN",
+    ["fase_scales"]        = "_G.DS_SCALES_RUN",
     ["fase_dragon_hunter"] = "_G.DH_RUN",
-    ["fase_magnet"]    = "_G.MG_RUN",
-    ["aprender_tether"] = "_G.TT_RUN",
-    ["fase_prehistoric"] = "_G.PH_RUN",
-    ["fase_dragonstorm"] = "_G.DS_CRAFT_RUN",
+    ["fase_magnet"]        = "_G.MG_RUN",
+    ["aprender_tether"]    = "_G.TT_RUN",
+    ["fase_prehistoric"]   = "_G.PH_RUN",
+    ["fase_dragonstorm"]   = "_G.DS_CRAFT_RUN",
 }
 
 local function stopAll()
@@ -224,9 +224,13 @@ local function state()
             "Necesitas nivel 1500 para pasar al Third Sea y conseguir Fire Essence + Dragon Talon."
     end
 
-    -- 5) maestría Dragon Talon
-    if mastery(talon) < CFG.GOAL_TALON then
-        return "fase2", ("Subiendo Dragon Talon: %d/%d de maestría..."):format(mastery(talon), CFG.GOAL_TALON)
+    -- 5) maestría Dragon Talon (Check constante reforzado antes de pasar a Dragon Scales)
+    local talonCheck = tool(CFG.TALON)
+    if not talonCheck then
+        return "fase_huesos", "Verificando Dragon Talon en inventario..."
+    end
+    if mastery(talonCheck) < CFG.GOAL_TALON then
+        return "fase2", ("Subiendo Dragon Talon: %d/%d de maestría..."):format(mastery(talonCheck), CFG.GOAL_TALON)
     end
 
     -- 6) Dragon Scales
@@ -241,12 +245,12 @@ local function state()
     end
 
     -- 7) Dojo
-    local q        = C.dojoQuest()
-    local owned    = C.ownedBelt()
+    local q         = C.dojoQuest()
+    local owned     = C.ownedBelt()
     local ownedRank = C.beltRank(owned)
-    local target   = q and q.target
-    local progress = q and q.progress or 0
-    local goal     = q and q.goal or 0
+    local target    = q and q.target
+    local progress  = q and q.progress or 0
+    local goal      = q and q.goal or 0
 
     if target and goal > 0 and progress >= goal then
         return "claim", ("Quest %s completa. Reclamando cinturón..."):format(target)
@@ -272,8 +276,6 @@ local function state()
     if not target and ownedRank == 0 then ownedRank = 2 end
 
     -- 8-9) Blaze Embers + Volcanic Magnet (se puede con Yellow en adelante).
-    -- Se hace mientras el Dojo está en Orange/Blue (manual) o en cooldown;
-    -- nunca interrumpe una quest farmeable ni la prueba Black.
     local magnet    = C.findItem("Volcanic Magnet")
     local emberNeed = magnet and CFG.EMBERS_CRAFT or (CFG.EMBERS_CRAFT + CFG.EMBERS_MAGNET)
     if ownedRank >= 2 and embers() < emberNeed then
@@ -357,7 +359,6 @@ local function report()
 end
 
 -- ───────── estado para el Divinity Hub ─────────
--- Mapa "cuál es cuál": porcentaje y etiqueta legible de cada paso.
 local PHASE_PCT = {
     core_missing = 0,   need_level700 = 3,  travel2 = 4,
     comprar_breath = 5, fase1 = 8,          need_level1500 = 12, travel3 = 13,
@@ -370,18 +371,18 @@ local PHASE_PCT = {
     done = 100,
 }
 local PHASE_LABEL = {
-    core_missing = "Cargando core",        need_level700 = "Necesitas nivel 700",
-    travel2 = "Viajando al Second Sea",    comprar_breath = "Dragon Breath (Sabi)",
-    fase1 = "Maestría Dragon Breath 400",  need_level1500 = "Necesitas nivel 1500",
-    travel3 = "Viajando al Third Sea",     fase_huesos = "Bones / Fire Essence",
+    core_missing = "Cargando core",         need_level700 = "Necesitas nivel 700",
+    travel2 = "Viajando al Second Sea",     comprar_breath = "Dragon Breath (Sabi)",
+    fase1 = "Maestría Dragon Breath 400",   need_level1500 = "Necesitas nivel 1500",
+    travel3 = "Viajando al Third Sea",      fase_huesos = "Bones / Fire Essence",
     comprar_talon = "Dragon Talon (Uzoth)", fase2 = "Maestría Dragon Talon 500",
-    fase_scales = "Dragon Scales",         fase3 = "Dojo belts",
-    claim = "Reclamando cinturón",         manual_belt = "Cinturón manual (Orange/Blue)",
-    dojo_check = "Revisando Dojo",         dojo_wait = "Dojo en cooldown",
-    fase_dragon_hunter = "Blaze Embers",   fase_magnet = "Volcanic Magnet",
-    aprender_tether = "Dragon Tether",     tether_manual = "Dragon Tether (manual)",
+    fase_scales = "Dragon Scales",          fase3 = "Dojo belts",
+    claim = "Reclamando cinturón",          manual_belt = "Cinturón manual (Orange/Blue)",
+    dojo_check = "Revisando Dojo",          dojo_wait = "Dojo en cooldown",
+    fase_dragon_hunter = "Blaze Embers",    fase_magnet = "Volcanic Magnet",
+    aprender_tether = "Dragon Tether",      tether_manual = "Dragon Tether (manual)",
     fase_prehistoric = "Prehistoric (evento)", fase_dragonstorm = "Craft Dragonstorm",
-    craft_manual = "Craft manual",         done = "¡Dragonstorm listo!",
+    craft_manual = "Craft manual",          done = "¡Dragonstorm listo!",
 }
 
 local function publishState(step, msg)
@@ -528,4 +529,5 @@ task.spawn(function()
             bones = st.bones or 0, scrap = st.scrap or 0, belt = st.belt or "NO", tether = st.tether or false }
     end
     print("[Main] detenido.")
+end)
 end)
