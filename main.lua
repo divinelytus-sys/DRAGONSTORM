@@ -520,7 +520,7 @@ task.spawn(function()
     end
 
     stopAll()
-local st = _G.DS_STATE or {}
+    local st = _G.DS_STATE or {}
     if st.step ~= "done" then
         _G.DS_STATE = { step = st.step or "idle", label = st.label or "Detenido", msg = st.msg or "",
             progress = st.progress or 0, target = "", status = st.status or "main detenido",
