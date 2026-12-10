@@ -19,7 +19,7 @@ local CFG = {
     TALON         = "Dragon Talon",
     GOAL_BREATH   = 400,
     GOAL_TALON    = 500,
-    SCALES        = 10,              -- tus notas: 10 (receta real usa 5)
+    SCALES        = 5,               -- receta real usa 5 (antes 10 y nunca terminaba)
     EMBERS_CRAFT  = 30,              -- receta Dragonstorm
     EMBERS_MAGNET = 15,              -- receta Volcanic Magnet
     EGGS          = 2,
@@ -450,6 +450,8 @@ task.spawn(function()
                 and s ~= "travel2" and s ~= "travel3"
                 and s ~= "need_level700" and s ~= "need_level1500" then
                 print("[Main] paso: " .. s)
+                print(("[Main] check -> Talon mastery: %s | Scales: %d/%d"):format(
+                    hasTool(CFG.TALON) and tostring(mastery(tool(CFG.TALON))) or "sin Talon", scales(), CFG.SCALES))
                 run(s)
                 activeSince = os.clock()
             end
