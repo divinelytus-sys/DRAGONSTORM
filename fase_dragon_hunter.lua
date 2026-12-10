@@ -193,6 +193,13 @@ local function step()
 
     local text = questText
 
+    if text:lower():find("locked", 1, true) then
+        _G.DS_HUNTER_LOCKED = os.clock()
+        warn("[Hunter] El Dragon Hunter está bloqueado (Locked): falta el cinturón Yellow del Dojo. Detengo el módulo.")
+        _G.DH_RUN = false
+        return
+    end
+
     if text:find("Hydra Enforcer", 1, true) then
         enemy = enemy or findEnemy("Hydra Enforcer")
         if not enemy then

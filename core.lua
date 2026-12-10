@@ -724,7 +724,20 @@ end
 -- Consulta la quest actual del Dojo (cache 2 s).
 -- Devuelve nil si no se pudo, o { target=, progress=, goal=, owned= }
 local questCacheT, questCacheV, questGoodT = -10, nil, -100
+
+-- El Dojo solo entrega la quest / el cinturón si estás cerca del Dojo Trainer.
+Core.TRAINER_POS      = Vector3.new(5868.45, 1207.78, 870.82)
+Core.DOJO_READ_RANGE  = 20
+function Core.nearTrainer(range)
+    local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+    return root ~= nil and (root.Position - Core.TRAINER_POS).Magnitude <= (range or Core.DOJO_READ_RANGE)
+end
+
 function Core.dojoQuest(force)
+    -- lejos del trainer NO se consulta (el servidor no responde y se confundiría con "sin quest")
+    if not Core.nearTrainer() then
+        return { target = nil, owned = _G.DS_BELT_OWNED, far = true }
+    end
     if not force and questCacheV and os.clock() - questCacheT < 2 then return questCacheV end
     local res = Core.dojo("RequestQuest")
     if res == nil then

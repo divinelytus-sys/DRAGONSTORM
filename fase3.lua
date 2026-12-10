@@ -416,7 +416,7 @@ if CFG.NO_RENDER then pcall(function() RunSvc:Set3dRenderingEnabled(false) end) 
 Core.enable()
 
 local mode, lastPoll, lastBelt = "quest", 0, nil
-local noQuestTries = 0
+local noQuestTries, activationTried = 0, false
 
 local function dump(v)
     local ok, js = pcall(function() return game:GetService("HttpService"):JSONEncode(v) end)
@@ -441,6 +441,23 @@ local function questStep()
         if noQuestTries < 4 then task.wait(1) return end
         noQuestTries = 0
         print("[Dojo] respuesta SIN Quest:", dump(q))
+        -- una sola vez: "hablar" con el Dojo Trainer por si hay que activar las misiones primero
+        if not activationTried then
+            activationTried = true
+            local npc = Core.npc and Core.npc("Dojo Trainer")
+            if npc then
+                Core.prompt(npc:FindFirstChildWhichIsA("ProximityPrompt", true))
+                task.wait(0.8)
+            end
+            print("[Dojo] Speak ->", dump(dojo("Speak")))
+            task.wait(0.8)
+            local q2 = dojo("RequestQuest")
+            print("[Dojo] RequestQuest tras hablar ->", dump(q2))
+            if type(q2) == "table" and q2.Quest then
+                if Core.dojoReset then Core.dojoReset() end
+                return
+            end
+        end
         if Core.dojoReset then Core.dojoReset() end
         _G.DS_DOJO_NOQUEST_AT = os.clock()   -- main lo lee y deja de insistir con fase3 un rato
         stop("El Dojo Trainer no tiene misión disponible (cooldown de 12h o ya terminaste).")

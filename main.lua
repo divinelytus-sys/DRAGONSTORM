@@ -29,6 +29,7 @@ local CFG = {
     NOQUEST_CONFIRM = 3,             -- lecturas seguidas sin quest antes de liberar Embers/Magnet
     SWITCH_CONFIRM = 3,              -- lecturas seguidas iguales antes de cambiar de módulo
     RESPAWN_HOLD  = 3,               -- seg de espera tras reaparecer (la mochila tarda en cargar)
+    NOQUEST_HOLD  = 900,             -- seg que se confía en que fase3 vio "sin misión" estando junto al trainer
     MODULE_GRACE  = 6,               -- seg antes de considerar que un módulo se atascó
 }
 
@@ -284,12 +285,26 @@ local function state()
 
     -- 7) Dojo  (PRIORIDAD ABSOLUTA sobre Embers / Magnet)
     local q = C.dojoQuest()
-    -- fase3 (que sí está junto al trainer) dijo "no hay misión": se le cree durante 60 s
+    -- fase3 (que sí está junto al trainer) dijo "no hay misión": se le cree durante NOQUEST_HOLD s
     -- en vez de volver a lanzarla en bucle con una lectura vieja.
-    if _G.DS_DOJO_NOQUEST_AT and os.clock() - _G.DS_DOJO_NOQUEST_AT < 60 then
+    if _G.DS_DOJO_NOQUEST_AT and os.clock() - _G.DS_DOJO_NOQUEST_AT < CFG.NOQUEST_HOLD then
         q = { target = nil, owned = _G.DS_BELT_OWNED, raw = q and q.raw }
         lastQuest = nil
         noQuest = CFG.NOQUEST_CONFIRM
+    end
+    -- Lejos del Dojo Trainer el servidor no entrega la quest: NO se decide con esa lectura.
+    -- Se sigue con el módulo en curso, o se va al trainer (fase3) a leerla de cerca.
+    if q and q.far then
+        local lq = lastQuest
+        if lq and (lq.progress or 0) < (lq.goal or 0) then
+            if lq.target == "Black" and moduleRunning("fase_prehistoric") then
+                return "fase_prehistoric", "Prueba Black en curso (lejos del trainer, no se consulta el Dojo)..."
+            elseif lq.target ~= "Black" and lq.target ~= "Orange" and lq.target ~= "Blue"
+                and moduleRunning("fase3") then
+                return "fase3", ("Quest %s en curso (lejos del trainer, fase3 vigila el progreso)..."):format(tostring(lq.target))
+            end
+        end
+        return "fase3", "Yendo al Dojo Trainer a revisar las misiones (solo responde de cerca)..."
     end
     -- anti-parpadeo: si la lectura falla un instante, usa la última quest conocida
     if q and q.target then
@@ -305,6 +320,8 @@ local function state()
     if not owned and _G.DS_LAST_TARGET and C.BELT_PREV then owned = C.BELT_PREV[_G.DS_LAST_TARGET] end
     -- si lo último que se vio fue la quest White y no hay cinturón, aún no tienes ninguno
     local noBelt    = (not owned) and _G.DS_LAST_TARGET == "White"
+    -- el Dragon Hunter respondió "Locked": aún no tienes el cinturón Yellow
+    local hunterLocked = _G.DS_HUNTER_LOCKED and os.clock() - _G.DS_HUNTER_LOCKED < 900
     local ownedRank = C.beltRank(owned)
     local target    = q and q.target
     local progress  = q and q.progress or 0
@@ -381,15 +398,15 @@ local function state()
         local okj, js = pcall(function() return game:GetService("HttpService"):JSONEncode(q and q.raw) end)
         print("[Main] Dojo sin quest (cooldown). Respuesta del servidor:", okj and js or tostring(q and q.raw))
     end
-    if ownedRank >= 2 then
+    if ownedRank >= 2 and not hunterLocked then
         -- con Black ya no hay más cinturones que esperar: solo lo necesario para el Magnet
         local st, em = emberStep(C, owned ~= "Black")
         if st then return st, em end
     end
 
-    if noBelt then
+    if noBelt or hunterLocked then
         return "dojo_wait",
-            "El Dojo no tiene misión disponible y aún no tienes cinturón (White pendiente). Reviso de nuevo en un momento..."
+            "El Dojo no tiene misión disponible y aún no tienes el cinturón Yellow (el Dragon Hunter está bloqueado). Reviso de nuevo en un momento..."
     end
 
     if owned and owned ~= "Black" then
@@ -444,8 +461,8 @@ local function report()
         hasTool(CFG.BREATH) and tostring(mastery(tool(CFG.BREATH))) or "-",
         hasTool(CFG.TALON) and tostring(mastery(tool(CFG.TALON))) or "-",
         scales(), embers(), scrap(), eggs(), bones(), C.hasTether() and "sí" or "no"))
-    local q = C.dojoQuest(true)
-    print("[Main] Dojo quest:", q and (q.target or "sin quest") or "sin respuesta",
+    local q = C.dojoQuest()
+    print("[Main] Dojo quest:", q and (q.far and "lejos del trainer (no se consulta)" or q.target or "sin quest") or "sin respuesta",
         q and q.target and ("(" .. tostring(q.progress) .. "/" .. tostring(q.goal) .. ")") or "")
     print("[Main] ─────────────────────────────────")
 end
@@ -589,7 +606,7 @@ task.spawn(function()
             local ok = C and C.claimDojo and C.claimDojo()
             claimTries = claimTries + 1
             if ok then
-                lastQuest, noQuest, failN = nil, 0, 0; _G.DS_DOJO_NOQUEST_AT = nil
+                lastQuest, noQuest, failN = nil, 0, 0; _G.DS_DOJO_NOQUEST_AT = nil; _G.DS_HUNTER_LOCKED = nil
                 _G.DS_BLACK_BASE = nil
                 _G.DS_DOJO_BLOCKED = nil
                 _G.DS_BLACK_QUEST = nil
@@ -605,7 +622,7 @@ task.spawn(function()
         elseif s == "manual_belt" then
             local C = _G.DS_CORE
             if C and C.claimDojo and C.claimDojo() then
-                lastQuest, noQuest, failN = nil, 0, 0; _G.DS_DOJO_NOQUEST_AT = nil
+                lastQuest, noQuest, failN = nil, 0, 0; _G.DS_DOJO_NOQUEST_AT = nil; _G.DS_HUNTER_LOCKED = nil
                 _G.DS_DOJO_BLOCKED = nil
                 print("[Main] quest manual completada. Reclamando cinturón...")
                 active = nil
