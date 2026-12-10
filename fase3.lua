@@ -20,11 +20,13 @@ local CFG = {
     MOBS        = {},               -- solo si AUTO_MOB = false: nombres de mobs a farmear ({} = cualquiera)
     HEIGHT      = 20,
     SPEED       = 250,   -- velocidad al farmear (ir hacia los mobs)
-    TRAVEL_SPEED = 200,  -- velocidad al viajar entre islas
+    TRAVEL_SPEED = 180,  -- velocidad al viajar entre islas
     CLICK_DELAY = 0.06,
     BRING       = true,
     BRING_COUNT = 5,
     BRING_RANGE = 250,
+    CHOC_COUNT  = 60,   -- en Isla de Chocolate: junta todos los mobs de la isla
+    CHOC_RANGE  = 1500,
     POLL        = 3,                -- seg entre revisiones del progreso de la misión
     NO_RENDER   = false,
 }
@@ -160,7 +162,9 @@ for _, n in ipairs(CFG.MOBS) do manual[n] = true end
 
 local function isWanted(name)
     name = cleanName(name)
-    if CFG.AUTO_MOB then return name == wantedMob end
+    if CFG.AUTO_MOB then
+        return name == wantedMob or (Core.CHOCOLATE[wantedMob] == true and Core.CHOCOLATE[name] == true)
+    end
     return next(manual) == nil or manual[name] == true
 end
 
@@ -215,7 +219,8 @@ local function farmStep()
         return
     end
 
-    if CFG.BRING then Core.bring(target, CFG.BRING_COUNT, CFG.BRING_RANGE) end
+    if CFG.BRING then local choc = Core.CHOCOLATE[wantedMob or ""] == true
+        Core.bring(target, choc and CFG.CHOC_COUNT or CFG.BRING_COUNT, choc and CFG.CHOC_RANGE or CFG.BRING_RANGE) end
     Core.hover(tr, CFG.HEIGHT)
     Core.buso()
     attacking = true

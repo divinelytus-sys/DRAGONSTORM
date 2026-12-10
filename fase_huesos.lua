@@ -15,10 +15,12 @@ local CFG = {
     CLICK_DELAY = 0.06,  -- seg entre golpes
     HEIGHT        = 20,      -- altura sobre el enemigo
     SPEED         = 250,    -- velocidad al farmear (ir hacia los mobs)
-    TRAVEL_SPEED  = 200,    -- velocidad al viajar entre islas
+    TRAVEL_SPEED  = 180,    -- velocidad al viajar entre islas
     BRING         = true,   -- junta los mobs del mismo tipo bajo ti (false = apagado)
     BRING_COUNT = 5,      -- cuántos mobs junta
     BRING_RANGE   = 250,
+    CHOC_COUNT    = 60,     -- en Isla de Chocolate: junta todos los mobs de la isla
+    CHOC_RANGE    = 1500,
     NO_RENDER     = false,  -- true = pantalla negra (menos lag/batería)
     BONES_PER_TRY = 50,     -- huesos por intercambio
     MAX_TRIES     = 10,     -- intentos por ventana (el juego da 10 cada 2h)
@@ -148,7 +150,7 @@ local function nearest(root, only)
     if not enemies then return end
     local best, bestDist
     for _, e in ipairs(enemies:GetChildren()) do
-        if (only and _G.DS_CORE and _G.DS_CORE.cleanName(e.Name) == only) or (not only and SPAWNS[e.Name]) then
+        if (only and _G.DS_CORE and _G.DS_CORE.isChocMob(e.Name)) or (not only and SPAWNS[e.Name]) then
             local h, r = e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
             if h and r and h.Health > 0 then
                 local d = (r.Position - root.Position).Magnitude
@@ -239,7 +241,7 @@ local function step()
     -- elegir enemigo
     local alive = target and target.Parent and target:FindFirstChild("Humanoid")
         and target.Humanoid.Health > 0 and target:FindFirstChild("HumanoidRootPart")
-        and ((mode == "choc" and _G.DS_CORE.cleanName(target.Name) == cMob)
+        and ((mode == "choc" and _G.DS_CORE.isChocMob(target.Name))
             or (mode == "castle" and SPAWNS[target.Name]))
     if not alive then
         target = nearest(root, cMob)
@@ -271,7 +273,7 @@ local function step()
     end
 
     if CFG.BRING then
-        if _G.DS_CORE then _G.DS_CORE.bring(target, CFG.BRING_COUNT, CFG.BRING_RANGE)
+        if _G.DS_CORE then _G.DS_CORE.bring(target, mode == "choc" and CFG.CHOC_COUNT or CFG.BRING_COUNT, mode == "choc" and CFG.CHOC_RANGE or CFG.BRING_RANGE)
         else bring(target, tr) end
     end
 

@@ -15,9 +15,11 @@ local CFG = {
     BRING       = true,  -- junta mobs del mismo tipo bajo el objetivo
     BRING_COUNT = 5,
     BRING_RANGE = 250,
+    CHOC_COUNT  = 60,   -- en Isla de Chocolate: junta todos los mobs de la isla
+    CHOC_RANGE  = 1500,
     HEIGHT    = 20,               -- altura sobre el enemigo
     SPEED     = 250,             -- velocidad al farmear (ir hacia los mobs)
-    TRAVEL_SPEED = 200,          -- velocidad al viajar entre islas
+    TRAVEL_SPEED = 180,          -- velocidad al viajar entre islas
     NO_RENDER = false,  -- true = pantalla negra (menos lag/batería)
     CHOCOLATE = true,   -- en el Third Sea con nivel 2300+, farmea en la Isla de Chocolate
 }
@@ -52,7 +54,7 @@ local function nearest(root, only)
     if not folder then return end
     for _, e in ipairs(folder:GetChildren()) do
         local h, r = e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
-        if h and r and h.Health > 0 and (not only or (_G.DS_CORE and _G.DS_CORE.cleanName(e.Name) == only)) then
+        if h and r and h.Health > 0 and (not only or (_G.DS_CORE and _G.DS_CORE.isChocMob(e.Name))) then
             local d = (r.Position - root.Position).Magnitude
             if not bestDist or d < bestDist then best, bestDist = e, d end
         end
@@ -97,7 +99,7 @@ local function step()
 
     local alive = target and target.Parent and target:FindFirstChild("Humanoid")
         and target.Humanoid.Health > 0 and target:FindFirstChild("HumanoidRootPart")
-        and (not cMob or _G.DS_CORE.cleanName(target.Name) == cMob)
+        and (not cMob or _G.DS_CORE.isChocMob(target.Name))
     if not alive then
         target = nearest(root, cMob)
         if not target and cPos and (root.Position - cPos).Magnitude > 80 then
@@ -123,7 +125,7 @@ local function step()
     end
 
     -- quedarse encima mirando al enemigo
-    if CFG.BRING and _G.DS_CORE then _G.DS_CORE.bring(target, CFG.BRING_COUNT, CFG.BRING_RANGE) end
+    if CFG.BRING and _G.DS_CORE then _G.DS_CORE.bring(target, cMob and CFG.CHOC_COUNT or CFG.BRING_COUNT, cMob and CFG.CHOC_RANGE or CFG.BRING_RANGE) end
 
     if _G.DS_CORE then
         _G.DS_CORE.hover(tr, CFG.HEIGHT)

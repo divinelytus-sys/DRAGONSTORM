@@ -287,7 +287,7 @@ function Core.bring(target, count, range)
     local n = 0
     for _, e in ipairs(enemies:GetChildren()) do
         if n >= count then break end
-        if e ~= target and e.Name == target.Name and not ignored[e] then
+        if e ~= target and (e.Name == target.Name or (Core.isChocMob and Core.isChocMob(e.Name) and Core.isChocMob(target.Name))) and not ignored[e] then
             local h, r = e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
             if h and r and h.Health > 0 and (r.Position - tr.Position).Magnitude <= range and owns(r) then
                 local b = brought[e]
@@ -366,6 +366,7 @@ local EXCLUDED = {BartiloQuest = true, Trainees = true, MarineQuest = true, Citi
 
 local function cleanName(n) return (tostring(n):gsub(" %p?Lv%.? %d+%p?", "")) end
 Core.cleanName = cleanName
+function Core.isChocMob(name) return Core.CHOCOLATE[cleanName(name)] == true end
 
 local function findSpawn(mob)
     local origin = workspace:FindFirstChild("_WorldOrigin")
