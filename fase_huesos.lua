@@ -209,7 +209,7 @@ local function ensureStyle(char, hum)
     return false
 end
 
-local target, zone = nil, 1
+local target, zone, chocIdx = nil, 1, 1
 
 local attacking = false
 
@@ -226,10 +226,10 @@ local function step()
     -- dónde farmear:
     --   · giros disponibles (menos de MAX_TRIES) -> Haunted Castle (huesos)
     --   · giros agotados, esperando la ventana   -> Isla de Chocolate (subir nivel)
-    local mode, cMob, cPos = "castle", nil, nil
+    local mode, cMob, cPos, cSpawns = "castle", nil, nil, nil
     if tries >= CFG.MAX_TRIES and _G.DS_CORE then
-        local m, p = _G.DS_CORE.chocolate()
-        if m then mode, cMob, cPos = "choc", m, p end
+        local m, p, sp = _G.DS_CORE.chocolate()
+        if m then mode, cMob, cPos, cSpawns = "choc", m, p, sp end
     end
 
     if mode == "castle" and (root.Position - CFG.CASTLE_CENTER).Magnitude > CFG.CASTLE_RADIUS then
@@ -247,8 +247,13 @@ local function step()
         target = nearest(root, cMob)
         if not target then
             if mode == "choc" then
-                if (root.Position - cPos).Magnitude > 80 then
-                    goTo(root, cPos, CFG.TRAVEL_SPEED)
+                local list = (cSpawns and #cSpawns > 0 and cSpawns) or (cPos and {cPos} or {})
+                local pos = list[chocIdx] or cPos
+                if pos and (root.Position - pos).Magnitude > 80 then
+                    goTo(root, pos, CFG.TRAVEL_SPEED)
+                elseif #list > 1 then
+                    chocIdx = chocIdx % #list + 1
+                    task.wait(0.5)
                 else
                     task.wait(1)
                 end

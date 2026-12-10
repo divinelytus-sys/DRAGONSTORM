@@ -146,7 +146,7 @@ local FLAGS = {
     fase2              = "_G.DS_RUN",
     ["fase_huesos"]    = "_G.HU_RUN",
     ["comprar_breath"] = "_G.CB_RUN",
-    ["comprar_talon"]  = nil,
+    ["comprar_talon"]  = "_G.CT_RUN",
     fase3              = "_G.DJ_RUN",
     ["fase_scales"]    = "_G.DS_SCALES_RUN",
     ["fase_dragon_hunter"] = "_G.DH_RUN",
@@ -158,8 +158,14 @@ local FLAGS = {
 
 local function stopAll()
     _G.DS_RUN, _G.HU_RUN, _G.FE_RUN, _G.DJ_RUN = false, false, false, false
-    _G.CB_RUN, _G.DS_SCALES_RUN, _G.DH_RUN, _G.MG_RUN = false, false, false, false
+    _G.CB_RUN, _G.CT_RUN, _G.DS_SCALES_RUN, _G.DH_RUN, _G.MG_RUN = false, false, false, false, false
     _G.TT_RUN, _G.PH_RUN, _G.DS_CRAFT_RUN = false, false, false
+    pcall(function()
+        local C = _G.DS_CORE
+        if not C then return end
+        if C.clearAnchor then C.clearAnchor() end
+        if C.unhover then C.unhover() end
+    end)
     task.wait(0.3)
 end
 
@@ -408,9 +414,11 @@ char0:WaitForChild("HumanoidRootPart", 15)
 plr:WaitForChild("Backpack", 15)
 task.wait(1)
 
-if not run("core") then
-    _G.DS_MAIN = false
-    return
+if not (_G.DS_CORE and _G.DS_CORE.chocolateSpawns and _G.DS_CORE.inventory) then
+    if not run("core") then
+        _G.DS_MAIN = false
+        return
+    end
 end
 task.wait(0.4)
 report()

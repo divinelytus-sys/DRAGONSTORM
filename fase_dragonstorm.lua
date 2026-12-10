@@ -20,9 +20,11 @@ local CFG = {
     RECIPE  = {
         {name = "Dragon Egg",     count = 2},
         {name = "Dinosaur Bone",  count = 10},
-        {name = "Dragon Scale",   count = 5},
+        {name = "Dragon Scale",   count = 10},
         {name = "Blaze Ember",    count = 30},
+        {name = "Scrap Metal",    count = 15},
     },
+    BELI    = 5000000,
 }
 
 local Players = game:GetService("Players")
@@ -69,6 +71,10 @@ for _, r in ipairs(CFG.RECIPE) do
     if n < r.count then missing[#missing + 1] = ("%s (%d/%d)"):format(r.name, n, r.count) end
 end
 
+if Core.beli() < CFG.BELI then
+    missing[#missing + 1] = ("Beli (%d/%d)"):format(Core.beli(), CFG.BELI)
+end
+
 if #missing > 0 then
     warn("[Dragonstorm] Faltan materiales: " .. table.concat(missing, ", "))
     warn("[Dragonstorm] Vuelve a ejecutar main.lua cuando los tengas.")
@@ -79,8 +85,9 @@ end
 Core.enable()
 
 task.spawn(function()
-    -- acercarse al Dragon Hunter por si el craft exige proximidad
+    -- acercarse al artesano del Dojo (Dragon Hunter / Dragon Wizard)
     local m = Core.goNPC("Dragon Hunter", 8, function() return not _G.DS_CRAFT_RUN end)
+        or Core.goNPC("Dragon Wizard", 8, function() return not _G.DS_CRAFT_RUN end)
     if m then
         local hrp = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
         local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")

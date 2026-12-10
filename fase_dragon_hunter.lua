@@ -77,6 +77,11 @@ local function findSpawn(name)
             if p:IsA("BasePart") and clean(p.Name) == name then return p end
         end
     end
+    if getnilinstances then
+        for _, p in ipairs(getnilinstances()) do
+            if p:IsA("BasePart") and clean(p.Name) == name then return p end
+        end
+    end
 end
 
 local function findEmber()
@@ -203,6 +208,9 @@ local function step()
             return
         end
     elseif text:find("tree", 1, true) or text:find("Tree", 1, true) then
+        if tree and (not tree.Parent or tree:GetAttribute("AlreadyDestroyedClient")) then
+            tree = nil
+        end
         tree = tree or findTree()
         if tree then
             local pos = tree.WorldPivot.Position

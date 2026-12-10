@@ -15,7 +15,7 @@ local CFG = {
     LEVEL_FARM  = false,
     MIN_QUEST   = 1500,
     MAX_LEVEL   = 2800,
-    CHOCOLATE   = {["Cocoa Warrior"] = true, ["Chocolate Bar Battler"] = true},
+    CHOCOLATE   = {["Cocoa Warrior"] = true, ["Chocolate Bar Battler"] = true, ["Sweet Thief"] = true, ["Candy Rebel"] = true},
     MOBS        = {},
     HEIGHT      = 20,
     SPEED       = 250,
@@ -127,7 +127,7 @@ local function pickMob(only, minReq)
     end
 end
 
-local wantedMob, spawnPos = nil, nil
+local wantedMob, spawnPos, spawnList, spawnIdx = nil, nil, {}, 1
 
 local function refreshMob()
     if not CFG.AUTO_MOB then return end
@@ -139,6 +139,15 @@ local function refreshMob()
     if not mob then mob, pos, level, req = pickMob(nil, CFG.MIN_QUEST) end
     if mob and (mob ~= wantedMob) then
         wantedMob, spawnPos = mob, pos
+        if Core.CHOCOLATE[mob] and Core.chocolateSpawns then
+            spawnList = Core.chocolateSpawns()
+        elseif Core.findSpawns then
+            spawnList = Core.findSpawns(mob)
+        else
+            spawnList = {}
+        end
+        if #spawnList == 0 and pos then spawnList = {pos} end
+        spawnIdx = 1
         print(("[Dojo] nivel %d -> farmeando %s (misión nivel %d)"):format(level, mob, req))
     elseif mob then
         spawnPos = pos
@@ -195,9 +204,16 @@ local function farmStep()
     if not alive then
         target = nearest(root)
         if not target then
-            if spawnPos and (root.Position - spawnPos).Magnitude > 80 then
-                Core.flyTo(CFrame.new(spawnPos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.TRAVEL_SPEED,
-                    function() return not _G.DJ_RUN end)
+            Core.unhover()
+            local pos = spawnList[spawnIdx] or spawnPos
+            if pos then
+                if (root.Position - pos).Magnitude > 80 then
+                    Core.flyTo(CFrame.new(pos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.TRAVEL_SPEED,
+                        function() return not _G.DJ_RUN end)
+                elseif #spawnList > 1 then
+                    spawnIdx = spawnIdx % #spawnList + 1
+                    task.wait(0.5)
+                end
             end
         end
         return

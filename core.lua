@@ -68,8 +68,8 @@ conns.stun = RunSvc.Heartbeat:Connect(function()
     end
 end)
 
--- ───────── hover (quedarse encima de un objetivo, suave) ─────────
-local holding, hoverPart, hoverH = false, nil, 8
+-- ───────── hover (quedarse quieto encima de un punto u objetivo) ─────────
+local holding, hoverPart, hoverPos, hoverH = false, nil, nil, 8
 
 conns.hover = RunSvc.Heartbeat:Connect(function()
     if not holding then return end
@@ -77,8 +77,14 @@ conns.hover = RunSvc.Heartbeat:Connect(function()
     local root = char and char:FindFirstChild("HumanoidRootPart")
     if not root then return end
 
-    if hoverPart and hoverPart.Parent then
-        local pos = hoverPart.Position + Vector3.new(0, hoverH, 0)
+    local base
+    if hoverPos then
+        base = hoverPos
+    elseif hoverPart and hoverPart.Parent then
+        base = hoverPart.Position
+    end
+    if base then
+        local pos = base + Vector3.new(0, hoverH, 0)
         -- solo giro horizontal: el personaje se ve derecho, no mirando al piso
         local look = root.CFrame.LookVector
         look = Vector3.new(look.X, 0, look.Z)
@@ -103,16 +109,25 @@ function Core.disable()
     Core.noclip(false)
     Core.antiStun(false)
     Core.autoBuso(false)
-    holding, hoverPart = false, nil
+    holding, hoverPart, hoverPos = false, nil, nil
+    if Core.clearAnchor then Core.clearAnchor() end
 end
 
--- se queda sobre "part" a "height" studs, actualizado cada frame
+-- queda quieto sobre la parte "part" (o sobre un Vector3/CFrame fijo)
 function Core.hover(part, height)
-    hoverPart, hoverH, holding = part, height or 8, true
+    if typeof(part) == "Vector3" then
+        hoverPart, hoverPos = nil, part
+    elseif typeof(part) == "CFrame" then
+        hoverPart, hoverPos = nil, part.Position
+    else
+        hoverPart, hoverPos = part, nil
+    end
+    hoverH = height or 8
+    holding = true
 end
 
 function Core.unhover()
-    holding, hoverPart = false, nil
+    holding, hoverPart, hoverPos = false, nil, nil
 end
 
 -- vuela en línea recta (atravesando todo) hasta pos (Vector3 o CFrame)
@@ -135,7 +150,8 @@ function Core.flyTo(pos, speed, shouldStop)
     bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
     bv.Parent = root
 
-    local tw = Tween:Create(root, TweenInfo.new(dist / (speed or 200), Enum.EasingStyle.Linear), {CFrame = dest})
+    local spd = tonumber(speed) or tonumber(_G.DS_SPEED) or 220
+    local tw = Tween:Create(root, TweenInfo.new(dist / math.max(spd, 1), Enum.EasingStyle.Linear), {CFrame = dest})
     local done = false
     tw.Completed:Connect(function() done = true end)
     tw:Play()
@@ -289,12 +305,13 @@ function Core.bring(target, count, range)
 
     if not simSet then
         simSet = true
-        pcall(function() sethiddenproperty(plr, "SimulationRadius", math.huge) end)
+        pcall(function() sethiddenproperty(plr, "SimulationRadius", 5000) end)
     end
 
     noCollide(target)
     if centerFor ~= target then
         centerFor, center, pinned = target, tr.CFrame, {}
+        ignored = setmetatable({}, {__mode = "k"})
     end
     pinned[target] = Vector3.zero
     local n = 0
@@ -335,6 +352,72 @@ conns.pin = RunSvc.Heartbeat:Connect(function()
     end
 end)
 
+-- ───────── ancla de farmeo: te quedas quieto y traes los mobs ─────────
+-- Esto evita el vaivén de perseguir a cada NPC por toda la isla.
+local anchorPos = nil
+
+local function releasePinned()
+    for e in pairs(pinned) do
+        local h = e.Parent and e:FindFirstChildOfClass("Humanoid")
+        if h and h.WalkSpeed == 0 then h.WalkSpeed = 16 end
+    end
+    pinned = {}
+end
+
+function Core.clearAnchor()
+    releasePinned()
+    anchorPos, center, centerFor = nil, nil, nil
+    hoverPos, hoverPart, holding = nil, nil, false
+end
+
+-- fija el punto donde te quedas. height = altura sobre el ancla (20 por defecto)
+function Core.anchor(pos, height)
+    local p = typeof(pos) == "Vector3" and pos
+        or (typeof(pos) == "CFrame" and pos.Position)
+        or (pos and pos.Position)
+    if not p then return nil end
+    if not anchorPos or (p - anchorPos).Magnitude > 0.5 then
+        releasePinned()
+        anchorPos, center, centerFor = p, CFrame.new(p), "anchor"
+    end
+    hoverPart, hoverPos, hoverH = nil, p, height or hoverH or 20
+    holding = true
+    return p
+end
+
+-- trae (teletransporta) hasta "count" mobs dentro de "range" del ancla.
+-- filter(mob) opcional para limitar el tipo de mob.
+function Core.pull(count, range, filter)
+    local p = anchorPos
+    if not p then return 0 end
+    local enemies = workspace:FindFirstChild("Enemies")
+    local char = plr.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not (enemies and root) then return 0 end
+
+    if not simSet then
+        simSet = true
+        pcall(function() sethiddenproperty(plr, "SimulationRadius", 5000) end)
+    end
+
+    holding = true
+    local n = 0
+    for _, e in ipairs(enemies:GetChildren()) do
+        if n >= (count or 50) then break end
+        local h, r = e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
+        if h and r and h.Health > 0 and (r.Position - p).Magnitude <= (range or 900) then
+            if (not filter or filter(e)) and (pinned[e] or owns(r)) then
+                if not pinned[e] then
+                    noCollide(e)
+                    pinned[e] = Vector3.new(math.random(-18, 18) / 10, math.random(0, 8) / 10, math.random(-18, 18) / 10)
+                end
+                n = n + 1
+            end
+        end
+    end
+    return n
+end
+
 -- Buso Haki: revisa que esté activo y lo reactiva si lo apagan.
 -- El remote "Buso" alterna, así que solo se llama cuando de verdad está apagado
 -- y con espera de 2 seg para no apagarlo por error mientras replica.
@@ -373,7 +456,19 @@ task.spawn(function()
 end)
 
 -- ───────── Isla de Chocolate (para subir maestría de estilos) ─────────
-Core.CHOCOLATE = {["Cocoa Warrior"] = true, ["Chocolate Bar Battler"] = true}
+-- Mobs de la isla (quest 1 y quest 2): se farmean todos, no solo 2.
+Core.CHOCOLATE = {
+    ["Cocoa Warrior"]         = true,
+    ["Chocolate Bar Battler"] = true,
+    ["Sweet Thief"]           = true,
+    ["Candy Rebel"]           = true,
+}
+Core.CHOCOLATE_ORDER = {
+    "Cocoa Warrior",         -- Quest 1
+    "Chocolate Bar Battler", -- Quest 1
+    "Sweet Thief",           -- Quest 2
+    "Candy Rebel",           -- Quest 2
+}
 local THIRD_SEA = {[7449423635] = true, [100117331123089] = true}
 local EXCLUDED = {BartiloQuest = true, Trainees = true, MarineQuest = true, CitizenQuest = true}
 
@@ -381,19 +476,47 @@ local function cleanName(n) return (tostring(n):gsub(" %p?Lv%.? %d+%p?", "")) en
 Core.cleanName = cleanName
 function Core.isChocMob(name) return Core.CHOCOLATE[cleanName(name)] == true end
 
-local function findSpawn(mob)
+local function addUniquePos(list, pos, minDist)
+    for _, p in ipairs(list) do
+        if (p - pos).Magnitude < (minDist or 40) then return end
+    end
+    list[#list + 1] = pos
+end
+
+function Core.findSpawns(mob)
+    local list = {}
     local origin = workspace:FindFirstChild("_WorldOrigin")
     local spawns = origin and origin:FindFirstChild("EnemySpawns")
     if spawns then
         for _, p in ipairs(spawns:GetChildren()) do
-            if p:IsA("BasePart") and cleanName(p.Name) == mob then return p.Position end
+            if p:IsA("BasePart") and cleanName(p.Name) == mob then
+                addUniquePos(list, p.Position, 40)
+            end
         end
     end
     if getnilinstances then
         for _, p in ipairs(getnilinstances()) do
-            if p:IsA("BasePart") and cleanName(p.Name) == mob then return p.Position end
+            if p:IsA("BasePart") and cleanName(p.Name) == mob then
+                addUniquePos(list, p.Position, 40)
+            end
         end
     end
+    return list
+end
+
+local function findSpawn(mob)
+    local list = Core.findSpawns(mob)
+    return list[1]
+end
+
+function Core.chocolateSpawns()
+    local list = {}
+    for _, mob in ipairs(Core.CHOCOLATE_ORDER) do
+        for _, p in ipairs(Core.findSpawns(mob)) do
+            addUniquePos(list, p, 40)
+        end
+    end
+    return list
 end
 
 -- devuelve mob, posición de spawn del mob de misión más alto que tu nivel permite (filtrado por "only")
@@ -428,10 +551,11 @@ function Core.chocolate()
     if os.clock() - chocT > 5 then
         chocT = os.clock()
         local mob, pos = Core.levelMob(Core.CHOCOLATE)
-        chocCache = mob and {mob, pos} or false
-        if mob then print("[Core] Isla de Chocolate: " .. mob) end
+        local spawns = mob and Core.chocolateSpawns() or nil
+        chocCache = mob and {mob, pos, spawns} or false
+        if mob then print("[Core] Isla de Chocolate (quest 1 y 2): " .. mob) end
     end
-    if chocCache then return chocCache[1], chocCache[2] end
+    if chocCache then return chocCache[1], chocCache[2], chocCache[3] end
 end
 
 -- ════════════════════════════════════════════════════════════════════
@@ -439,11 +563,9 @@ end
 -- (lo usan los módulos nuevos: Dragon Hunter, magnet, Prehistoric, etc.)
 -- ════════════════════════════════════════════════════════════════════
 
-local THIRD_SEA = {[7449423635] = true, [100117331123089] = true}
 function Core.thirdSea() return THIRD_SEA[game.PlaceId] == true end
 function Core.placeId() return game.PlaceId end
 
--- inventario: ItemReplicationService (igual que Banana) + respaldo getInventory
 local ItemRS, ItemCfg
 task.spawn(function()
     pcall(function()

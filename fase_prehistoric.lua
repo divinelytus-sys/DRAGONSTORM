@@ -106,8 +106,12 @@ local function press(key)
     VIM:SendKeyEvent(false, key, false, game)
 end
 
+local lastLavaClear = 0
 local function clearLava()
+    if os.clock() - lastLavaClear < 2 then return end
+    lastLavaClear = os.clock()
     local i = island()
+    if not i then return end
     local core = i and i:FindFirstChild("Core")
     local lava = core and core:FindFirstChild("InteriorLava")
     if lava then
@@ -239,6 +243,9 @@ local function step()
     end
 
     -- sellar rocas del volcán
+    if rock and (not rock.Parent or not (rock:FindFirstChild("VFXLayer") and rock.VFXLayer:FindFirstChild("Specs") and rock.VFXLayer.Specs.Enabled)) then
+        rock = nil
+    end
     rock = rock or findRock()
     if rock then
         local part = rock.PrimaryPart or rock:FindFirstChildWhichIsA("BasePart", true)

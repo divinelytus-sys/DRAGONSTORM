@@ -12,16 +12,15 @@ local CFG = {
     SKILLS    = {Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V},
     USE_SKILLS  = false, -- false = solo golpes normales, true = también skills
     CLICK_DELAY = 0.06,  -- seg entre golpes
-    BRING       = true,  -- junta mobs del mismo tipo bajo el objetivo
-    BRING_COUNT = 5,
-    BRING_RANGE = 250,
-    CHOC_COUNT  = 60,   -- en Isla de Chocolate: junta todos los mobs de la isla
-    CHOC_RANGE  = 1500,
-    HEIGHT    = 20,               -- altura sobre el enemigo
+    HEIGHT    = 20,               -- altura sobre el ancla (te quedas quieto)
     SPEED     = 250,             -- velocidad al farmear (ir hacia los mobs)
     TRAVEL_SPEED = 180,          -- velocidad al viajar entre islas
     NO_RENDER = false,  -- true = pantalla negra (menos lag/batería)
-    CHOCOLATE = true,   -- en el Third Sea con nivel 2300+, farmea en la Isla de Chocolate
+    CHOCOLATE = true,   -- en el Third Sea farmea toda la Isla de Chocolate
+    PULL_COUNT    = 50,  -- cuántos mobs se traen al ancla a la vez
+    PULL_RANGE    = 900, -- radio desde el ancla del que se traen mobs
+    RELOCATE_AFTER = 10, -- seg sin mobs cerca antes de moverse a otro punto
+    PLAN_EVERY    = 8,   -- seg entre recalcular la misión/objetivo
 }
 
 local Players  = game:GetService("Players")
@@ -48,28 +47,54 @@ local function mastery()
     return lv and lv.Value or nil
 end
 
-local function nearest(root, only)
-    local best, bestDist
-    local folder = workspace:FindFirstChild("Enemies")
-    if not folder then return end
-    for _, e in ipairs(folder:GetChildren()) do
-        local h, r = e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
-        if h and r and h.Health > 0 and (not only or (_G.DS_CORE and _G.DS_CORE.isChocMob(e.Name))) then
-            local d = (r.Position - root.Position).Magnitude
-            if not bestDist or d < bestDist then best, bestDist = e, d end
-        end
-    end
-    return best
-end
-
 local function press(key)
     VIM:SendKeyEvent(true, key, false, game)
     VIM:SendKeyEvent(false, key, false, game)
 end
 
-local target
-
 local attacking = false
+local target, planSpawns, planFilter
+local lastPlan, spawnIdx = 0, 1
+
+-- elige qué mobs farmear: Chocolate (quest 1 y quest 2) o la mejor del nivel
+local function buildPlan()
+    local C = _G.DS_CORE
+    if not C then return end
+    if CFG.CHOCOLATE and C.chocolate then
+        local mob, pos, spawns = C.chocolate()
+        if mob then
+            local list = (spawns and #spawns > 0 and spawns) or (pos and {pos} or {})
+            planSpawns = list
+            planFilter = function(e) return C.isChocMob(e.Name) end
+            if spawnIdx > #planSpawns then spawnIdx = 1 end
+            return
+        end
+    end
+    if C.levelMob then
+        local mob, pos = C.levelMob()
+        if mob then
+            local list = (C.findSpawns and C.findSpawns(mob)) or {}
+            if #list == 0 and pos then list = {pos} end
+            planSpawns = list
+            planFilter = function(e) return C.cleanName(e.Name) == mob end
+            if spawnIdx > #planSpawns then spawnIdx = 1 end
+        end
+    end
+end
+
+local function nearestEnemy(root)
+    local folder = workspace:FindFirstChild("Enemies")
+    if not folder then return nil end
+    local best, bestD
+    for _, e in ipairs(folder:GetChildren()) do
+        local h, r = e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
+        if h and r and h.Health > 0 and (not planFilter or planFilter(e)) then
+            local d = (r.Position - root.Position).Magnitude
+            if not bestD or d < bestD then best, bestD = e, d end
+        end
+    end
+    return best
+end
 
 local function step()
     attacking = false
@@ -93,49 +118,53 @@ local function step()
         return
     end
 
-    -- elegir enemigo
-    local cMob, cPos
-    if CFG.CHOCOLATE and _G.DS_CORE then cMob, cPos = _G.DS_CORE.chocolate() end
+    local C = _G.DS_CORE
+    if not C then return end
 
-    local alive = target and target.Parent and target:FindFirstChild("Humanoid")
-        and target.Humanoid.Health > 0 and target:FindFirstChild("HumanoidRootPart")
-        and (not cMob or _G.DS_CORE.isChocMob(target.Name))
+    -- recalcular misión/objetivo cuando no hay enemigo fijado o cada cierto tiempo
+    if not planSpawns or (not target and os.clock() - lastPlan > CFG.PLAN_EVERY) then
+        lastPlan = os.clock()
+        buildPlan()
+    end
+
+    -- mantener el mismo enemigo hasta que muera
+    local alive = target and target.Parent
+        and target:FindFirstChild("Humanoid") and target.Humanoid.Health > 0
+        and target:FindFirstChild("HumanoidRootPart")
+        and (not planFilter or planFilter(target))
+
     if not alive then
-        target = nearest(root, cMob)
-        if not target and cPos and (root.Position - cPos).Magnitude > 80 then
-            _G.DS_CORE.flyTo(CFrame.new(cPos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.TRAVEL_SPEED, function() return not _G.DS_RUN end)
+        target = nearestEnemy(root)
+        if not target then
+            C.unhover()
+            local pos = planSpawns and planSpawns[spawnIdx]
+            if pos then
+                if (root.Position - pos).Magnitude > 80 then
+                    C.flyTo(CFrame.new(pos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.TRAVEL_SPEED,
+                        function() return not _G.DS_RUN end)
+                else
+                    spawnIdx = spawnIdx % #planSpawns + 1
+                    task.wait(0.5)
+                end
+            end
+            return
         end
+    end
+
+    local tr = target:FindFirstChild("HumanoidRootPart")
+    if not tr then target = nil return end
+
+    if (root.Position - tr.Position).Magnitude > 60 then
+        C.unhover()
+        C.flyTo(tr.CFrame * CFrame.new(0, CFG.HEIGHT, 0), CFG.SPEED,
+            function() return not _G.DS_RUN end)
         return
     end
 
-    local tr = target.HumanoidRootPart
-    local dist = (root.Position - tr.Position).Magnitude
-
-    -- ir hacia el enemigo
-    if dist > 60 then
-        local dest = tr.CFrame * CFrame.new(0, CFG.HEIGHT, 0)
-        if _G.DS_CORE then
-            _G.DS_CORE.flyTo(dest, CFG.SPEED, function() return not _G.DS_RUN end)
-        else
-            local tw = Tween:Create(root, TweenInfo.new(dist / CFG.SPEED, Enum.EasingStyle.Linear), {CFrame = dest})
-            tw:Play()
-            tw.Completed:Wait()
-        end
-        return
-    end
-
-    -- quedarse encima mirando al enemigo
-    if CFG.BRING and _G.DS_CORE then _G.DS_CORE.bring(target, cMob and CFG.CHOC_COUNT or CFG.BRING_COUNT, cMob and CFG.CHOC_RANGE or CFG.BRING_RANGE) end
-
-    if _G.DS_CORE then
-        _G.DS_CORE.hover(tr, CFG.HEIGHT)
-    else
-        root.CFrame = CFrame.lookAt(tr.Position + Vector3.new(0, CFG.HEIGHT, 0), tr.Position)
-        root.AssemblyLinearVelocity = Vector3.zero
-    end
-
-    -- atacar
-    if _G.DS_CORE then _G.DS_CORE.buso() end
+    -- junta mobs del mismo tipo (o toda la isla de Chocolate) y ataca hasta que mueran
+    C.bring(target, CFG.PULL_COUNT, CFG.PULL_RANGE)
+    C.hover(tr, CFG.HEIGHT)
+    C.buso()
     attacking = true
     if CFG.USE_SKILLS then
         for _, k in ipairs(CFG.SKILLS) do press(k) end
