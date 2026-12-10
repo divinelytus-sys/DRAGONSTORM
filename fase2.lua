@@ -16,8 +16,8 @@ local CFG = {
     SPEED     = 250,             -- velocidad al farmear (ir hacia los mobs)
     TRAVEL_SPEED = 180,          -- velocidad al viajar entre islas
     NO_RENDER = false,  -- true = pantalla negra (menos lag/batería)
-    HYDRA     = true,   -- en el Third Sea farmea Hydra Island (Dragon Crew) para sacar Dragon Scales
-    CHOCOLATE = false,  -- true = Isla de Chocolate en vez de Hydra
+    HYDRA     = false,  -- true = Hydra Island (Dragon Crew); para maestría usamos Chocolate
+    CHOCOLATE = true,   -- true = Isla de Chocolate en vez de Hydra
     PULL_COUNT    = 4,   -- cuántos mobs cercanos se juntan a la vez
     PULL_RANGE    = 150, -- radio máximo para juntar mobs
     RELOCATE_AFTER = 10, -- seg sin mobs cerca antes de moverse a otro punto
