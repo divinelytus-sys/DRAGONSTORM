@@ -135,7 +135,7 @@ function Core.flyTo(pos, speed, shouldStop)
     bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
     bv.Parent = root
 
-    local tw = Tween:Create(root, TweenInfo.new(dist / (speed or 250), Enum.EasingStyle.Linear), {CFrame = dest})
+    local tw = Tween:Create(root, TweenInfo.new(dist / (speed or 200), Enum.EasingStyle.Linear), {CFrame = dest})
     local done = false
     tw.Completed:Connect(function() done = true end)
     tw:Play()

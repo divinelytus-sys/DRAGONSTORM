@@ -16,7 +16,8 @@ local CFG = {
     BRING_COUNT = 5,
     BRING_RANGE = 250,
     HEIGHT    = 20,               -- altura sobre el enemigo
-    SPEED     = 225,             -- velocidad del tween (studs/s)
+    SPEED     = 250,             -- velocidad al farmear (ir hacia los mobs)
+    TRAVEL_SPEED = 200,          -- velocidad al viajar entre islas
     NO_RENDER = false,  -- true = pantalla negra (menos lag/batería)
     CHOCOLATE = true,   -- en el Third Sea con nivel 2300+, farmea en la Isla de Chocolate
 }
@@ -100,7 +101,7 @@ local function step()
     if not alive then
         target = nearest(root, cMob)
         if not target and cPos and (root.Position - cPos).Magnitude > 80 then
-            _G.DS_CORE.flyTo(CFrame.new(cPos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.SPEED, function() return not _G.DS_RUN end)
+            _G.DS_CORE.flyTo(CFrame.new(cPos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.TRAVEL_SPEED, function() return not _G.DS_RUN end)
         end
         return
     end

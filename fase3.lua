@@ -19,7 +19,8 @@ local CFG = {
     CHOCOLATE   = {["Cocoa Warrior"] = true, ["Chocolate Bar Battler"] = true}, -- mobs de la Isla de Chocolate
     MOBS        = {},               -- solo si AUTO_MOB = false: nombres de mobs a farmear ({} = cualquiera)
     HEIGHT      = 20,
-    SPEED       = 225,
+    SPEED       = 250,   -- velocidad al farmear (ir hacia los mobs)
+    TRAVEL_SPEED = 200,  -- velocidad al viajar entre islas
     CLICK_DELAY = 0.06,
     BRING       = true,
     BRING_COUNT = 5,
@@ -75,7 +76,7 @@ local function nearTrainer()
 end
 
 local function goTrainer()
-    Core.flyTo(CFrame.new(CFG.TRAINER_POS + Vector3.new(0, 4, 0)), CFG.SPEED, function() return not _G.DJ_RUN end)
+    Core.flyTo(CFrame.new(CFG.TRAINER_POS + Vector3.new(0, 4, 0)), CFG.TRAVEL_SPEED, function() return not _G.DJ_RUN end)
 end
 
 -- ───────── farmeo ─────────
@@ -202,7 +203,7 @@ local function farmStep()
         if not target then
             -- no hay mobs cargados: ir a la isla del mob (o esperar a que reaparezcan)
             if spawnPos and (root.Position - spawnPos).Magnitude > 80 then
-                Core.flyTo(CFrame.new(spawnPos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.SPEED, function() return not _G.DJ_RUN end)
+                Core.flyTo(CFrame.new(spawnPos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.TRAVEL_SPEED, function() return not _G.DJ_RUN end)
             end
         end
         return

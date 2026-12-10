@@ -14,7 +14,8 @@ local CFG = {
     USE_SKILLS  = false, -- false = solo golpes normales, true = también skills
     CLICK_DELAY = 0.06,  -- seg entre golpes
     HEIGHT        = 20,      -- altura sobre el enemigo
-    SPEED         = 225,    -- velocidad de vuelo (studs/s)
+    SPEED         = 250,    -- velocidad al farmear (ir hacia los mobs)
+    TRAVEL_SPEED  = 200,    -- velocidad al viajar entre islas
     BRING         = true,   -- junta los mobs del mismo tipo bajo ti (false = apagado)
     BRING_COUNT = 5,      -- cuántos mobs junta
     BRING_RANGE   = 250,
@@ -129,14 +130,15 @@ local function press(key)
     VIM:SendKeyEvent(false, key, false, game)
 end
 
-local function goTo(root, pos)
+local function goTo(root, pos, speed)
+    speed = speed or CFG.SPEED
     local dest = CFrame.new(pos + Vector3.new(0, CFG.HEIGHT, 0))
     if _G.DS_CORE then
-        _G.DS_CORE.flyTo(dest, CFG.SPEED, function() return not _G.HU_RUN end)
+        _G.DS_CORE.flyTo(dest, speed, function() return not _G.HU_RUN end)
         return
     end
     local dist = (root.Position - pos).Magnitude
-    local tw = Tween:Create(root, TweenInfo.new(dist / CFG.SPEED, Enum.EasingStyle.Linear), {CFrame = dest})
+    local tw = Tween:Create(root, TweenInfo.new(dist / speed, Enum.EasingStyle.Linear), {CFrame = dest})
     tw:Play()
     tw.Completed:Wait()
 end
@@ -230,7 +232,7 @@ local function step()
 
     if mode == "castle" and (root.Position - CFG.CASTLE_CENTER).Magnitude > CFG.CASTLE_RADIUS then
         target = nil
-        goTo(root, SPAWNS[ORDER[zone]])
+        goTo(root, SPAWNS[ORDER[zone]], CFG.TRAVEL_SPEED)
         return
     end
 
@@ -244,7 +246,7 @@ local function step()
         if not target then
             if mode == "choc" then
                 if (root.Position - cPos).Magnitude > 80 then
-                    goTo(root, cPos)
+                    goTo(root, cPos, CFG.TRAVEL_SPEED)
                 else
                     task.wait(1)
                 end
