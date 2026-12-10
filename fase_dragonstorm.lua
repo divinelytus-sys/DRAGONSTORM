@@ -32,7 +32,10 @@ local plr     = Players.LocalPlayer
 
 local function hasDragonstorm()
     for _, c in ipairs({plr.Backpack, plr.Character}) do
-        if c and c:FindFirstChild("Dragonstorm") then return true end
+        if c and (c:FindFirstChild("Dragonstorm") or c:FindFirstChild("Dragon Storm")) then return true end
+    end
+    if Core.findItem and (Core.findItem("dragonstorm") or Core.findItem("dragon storm")) then
+        return true
     end
     return false
 end

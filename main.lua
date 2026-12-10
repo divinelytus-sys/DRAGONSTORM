@@ -108,15 +108,11 @@ local function scrap() return countAny({"Scrap Metal"}) end
 
 -- ───────── equipos ─────────
 local function joinMarines()
-    for attempt = 1, 6 do
-        if plr.Team and plr.Team.Name == "Marines" then return true end
-        pcall(function() CommF:InvokeServer("SetTeam", "Marines") end)
-        local t0 = os.clock()
-        while os.clock() - t0 < 3 and not (plr.Team and plr.Team.Name == "Marines") do
-            task.wait(0.25)
-        end
-        if plr.Team and plr.Team.Name == "Marines" then break end
-        warn("[Main] no pude unirme a Marines (intento " .. attempt .. "/6), reintento...")
+    if plr.Team and plr.Team.Name == "Marines" then return true end
+    pcall(function() CommF:InvokeServer("SetTeam", "Marines") end)
+    local t0 = os.clock()
+    while os.clock() - t0 < 2 and not (plr.Team and plr.Team.Name == "Marines") do
+        task.wait(0.25)
     end
     print("[Main] equipo:", plr.Team and plr.Team.Name or "ninguno")
     return plr.Team and plr.Team.Name == "Marines"
@@ -178,11 +174,20 @@ end
 -- ───────── estado ─────────
 local noQuest = 0
 
+local function hasDragonstorm()
+    if hasTool("Dragonstorm") or hasTool("Dragon Storm") then return true end
+    local C = _G.DS_CORE
+    if C and C.findItem and (C.findItem("dragonstorm") or C.findItem("dragon storm")) then
+        return true
+    end
+    return false
+end
+
 local function state()
     local C = _G.DS_CORE
     if not C then return "core_missing", "core.lua no se cargó." end
 
-    if hasTool("Dragonstorm") then
+    if hasDragonstorm() then
         return "done", "¡Ya tienes Dragonstorm!"
     end
 

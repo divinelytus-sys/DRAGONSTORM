@@ -1423,11 +1423,57 @@ function HubAPI.SetState(tbl)
 end
 _G.DIVINITY_HUB = HubAPI
 
+local Cached = {
+	scales = 0, embers = 0, eggs = 0, bones = 0, scrap = 0,
+	magnet = false, tether = false, belt = "Ninguno",
+	dojoTarget = nil, dojoProg = 0, dojoGoal = 0,
+	hasDragonstorm = false,
+}
+
+local function UpdateCachedData(force)
+	if force then
+		pcall(function() Core.inventory(true) end)
+		pcall(function() Core.dojoQuest(true) end)
+	end
+	pcall(function()
+		Cached.scales = CountAny({ "Dragon Scale", "Dragon Scales" })
+		Cached.embers = CountAny({ "Blaze Ember", "Blaze Embers" })
+		Cached.eggs   = CountAny({ "Dragon Egg", "DragonEgg" })
+		Cached.bones  = CountAny({ "Dinosaur Bone", "Dino Bone", "DinoBone", "Bone" })
+		Cached.scrap  = CountAny({ "Scrap Metal" })
+		Cached.magnet = Core.findItem("Volcanic Magnet") ~= nil
+		Cached.tether = Core.hasTether()
+		Cached.belt   = Core.ownedBelt() or "Ninguno"
+		Cached.hasDragonstorm = (plr.Character and (plr.Character:FindFirstChild("Dragonstorm") or plr.Character:FindFirstChild("Dragon Storm")) ~= nil)
+			or (plr:FindFirstChild("Backpack") and (plr.Backpack:FindFirstChild("Dragonstorm") or plr.Backpack:FindFirstChild("Dragon Storm")) ~= nil)
+			or (Core.findItem("dragonstorm") ~= nil or Core.findItem("dragon storm") ~= nil)
+		local dq = Core.dojoQuest()
+		if dq and dq.target then
+			Cached.dojoTarget = dq.target
+			Cached.dojoProg   = dq.progress or 0
+			Cached.dojoGoal   = dq.goal or 0
+		else
+			Cached.dojoTarget = nil
+		end
+	end)
+end
+
 local function RefreshHUD()
 	local pct = math.clamp(tonumber(State.ProgressPercent) or 0, 0, 100)
-	StageLine.Text  = string.format("Paso (%d%%): %s", pct, tostring(State.Stage))
-	ActionLine.Text = "Acción: " .. tostring(State.Action)
-	StatusLine.Text = "Estado: " .. tostring(State.Status)
+	local stageTxt  = tostring(State.Stage)
+	local actionTxt = tostring(State.Action)
+	local statusTxt = tostring(State.Status)
+
+	if Cached.hasDragonstorm and not State.Running then
+		pct       = 100
+		stageTxt  = "¡Dragonstorm listo!"
+		actionTxt = "Ya tienes Dragonstorm en tu cuenta"
+		statusTxt = "Arma detectada en inventario/mochila"
+	end
+
+	StageLine.Text  = string.format("Paso (%d%%): %s", pct, stageTxt)
+	ActionLine.Text = "Acción: " .. actionTxt
+	StatusLine.Text = "Estado: " .. statusTxt
 
 	Tween:Create(BarFill, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 		Size = UDim2.new(pct / 100, 0, 1, 0),
@@ -1435,24 +1481,15 @@ local function RefreshHUD()
 
 	local breath = ToolMastery("Dragon Claw")
 	local talon  = ToolMastery("Dragon Talon")
-	local scales = CountAny({ "Dragon Scale", "Dragon Scales" })
-	local embers = CountAny({ "Blaze Ember", "Blaze Embers" })
-	local eggs   = CountAny({ "Dragon Egg", "DragonEgg" })
-	local bones  = CountAny({ "Dinosaur Bone", "Dino Bone", "DinoBone", "Bone" })
-	local scrap  = CountAny({ "Scrap Metal" })
-	local magnet = Core.findItem("Volcanic Magnet") ~= nil
-	local tether = Core.hasTether()
-	local belt   = Core.ownedBelt() or "Ninguno"
 
 	ReqLabel.Text = string.format(
 		"Breath: %d/400  |  Talon: %d/500\nScales: %d/10    |  Embers: %d/30\nEggs: %d/2       |  Bones: %d/10  |  Scrap: %d/15\nBelt: %s  |  Magnet: %s  |  Tether: %s",
-		breath, talon, scales, embers, eggs, bones, scrap,
-		belt, magnet and "Sí" or "No", tether and "Sí" or "No"
+		breath, talon, Cached.scales, Cached.embers, Cached.eggs, Cached.bones, Cached.scrap,
+		Cached.belt, Cached.magnet and "Sí" or "No", Cached.tether and "Sí" or "No"
 	)
 
-	local dq = Core.dojoQuest()
-	local questTxt = (dq and dq.target)
-		and string.format("%s (%d/%d)", dq.target, dq.progress or 0, dq.goal or 0)
+	local questTxt = Cached.dojoTarget
+		and string.format("%s (%d/%d)", Cached.dojoTarget, Cached.dojoProg, Cached.dojoGoal)
 		or "Sin quest / Cooldown"
 	local teamName = (plr.Team and plr.Team.Name) or "Sin bando"
 	DojoLine.Text = string.format(
@@ -1495,7 +1532,7 @@ local function RefreshHUD()
 	FragVal.Text = FormatNumber(frags)
 	MastLabel.Text = "MASTERY: " .. mast
 
-	PillSummary.Text = string.format("%s | %s | $%s", State.Running and (pct .. "%") or "IDLE", State.Stage, FormatNumber(beli))
+	PillSummary.Text = string.format("%s | %s | $%s", State.Running and (pct .. "%") or "IDLE", stageTxt, FormatNumber(beli))
 	PillDot.BackgroundColor3 = State.Running and Theme.Emerald or Theme.Crimson
 end
 
@@ -1545,6 +1582,7 @@ local function saveSettings()
 	if not writefile then return end
 	local p = MainFrame.Position
 	local data = {
+		running     = State.Running and true or false,
 		tweenSpeed  = tonumber(State.TweenSpeed) or DEFAULT_SPEED,
 		autoMarines = State.AutoMarines and true or false,
 		antiAFK     = State.AntiAFK and true or false,
@@ -1574,6 +1612,7 @@ local function SetOpen(v)
 	saveSettings()
 end
 
+local autoResume = false
 local function loadSettings()
 	if not (isfile and readfile and isfile(SAVE_FILE)) then return end
 	local ok, txt = pcall(readfile, SAVE_FILE)
@@ -1586,6 +1625,7 @@ local function loadSettings()
 	end
 	if type(data.autoMarines) == "boolean" then State.AutoMarines = data.autoMarines end
 	if type(data.antiAFK) == "boolean" then State.AntiAFK = data.antiAFK end
+	if type(data.running) == "boolean" then autoResume = data.running end
 	if type(data.pos) == "table" and #data.pos == 4 then
 		pcall(function()
 			MainFrame.Position = UDim2.new(data.pos[1], data.pos[2], data.pos[3], data.pos[4])
@@ -1598,6 +1638,13 @@ loadSettings()
 Core.autoTeam(State.AutoMarines)
 RefreshHUD()
 
+task.spawn(function()
+	while ScreenGui.Parent do
+		UpdateCachedData(false)
+		task.wait(2)
+	end
+end)
+
 -- Controlador Dragonstorm
 local function stopDragonstormFlags()
 	_G.DS_MAIN = false
@@ -1607,50 +1654,66 @@ local function stopDragonstormFlags()
 end
 
 local function StartDragonstorm()
-	if _G.DS_MAIN then return end
+	if _G.DS_MAIN or DS.loading then return end
 	DS.loading = true
-	State.Stage  = "Descargando main.lua..."
-	State.Action = "HttpGet main.lua"
-	State.Status = "Conectando con GitHub..."
-	RefreshHUD()
+	State.Running = true
+	State.Stage   = "Descargando main.lua..."
+	State.Action  = "HttpGet main.lua"
+	State.Status  = "Conectando con GitHub..."
 
-	local ok, src = pcall(function() return game:HttpGet(MAIN_URL) end)
-	if not ok or type(src) ~= "string" or src:sub(1, 3) == "404" then
-		DS.loading = false
-		State.Running = false
-		State.Stage  = "Error"
-		State.Status = "No pude descargar main.lua"
-		warn("[Hub] " .. State.Status)
-		RefreshHUD()
-		return
-	end
-
-	local fn, err = loadstring(src)
-	if not fn then
-		DS.loading = false
-		State.Running = false
-		State.Status = "main.lua con error: " .. tostring(err)
-		warn("[Hub] " .. State.Status)
-		RefreshHUD()
-		return
-	end
-
-	DS.loaded = true
 	task.spawn(function()
+		local ok, src = pcall(function() return game:HttpGet(MAIN_URL) end)
+		if not ok or type(src) ~= "string" or src:sub(1, 3) == "404" then
+			DS.loading = false
+			State.Running = false
+			State.Stage  = "Error"
+			State.Action = "Falló descarga de main.lua"
+			State.Status = tostring(ok and "HTTP 404" or src)
+			warn("[Hub] No pude descargar main.lua: " .. State.Status)
+			saveSettings()
+			return
+		end
+
+		local fn, err = loadstring(src)
+		if not fn then
+			DS.loading = false
+			State.Running = false
+			State.Stage  = "Error"
+			State.Action = "Error de sintaxis en main.lua"
+			State.Status = tostring(err)
+			warn("[Hub] main.lua con error: " .. State.Status)
+			saveSettings()
+			return
+		end
+
+		DS.loaded = true
 		local okr, errr = pcall(fn)
 		DS.loading = false
 		if not okr then
 			State.Running = false
-			State.Status = "main.lua falló: " .. tostring(errr)
+			State.Stage  = "Error"
+			State.Action = "main.lua falló al iniciar"
+			State.Status = tostring(errr)
 			warn("[Hub] " .. State.Status)
 		elseif not _G.DS_MAIN then
 			State.Running = false
-			State.Status = "main se detuvo (mira la consola)"
+			local st = _G.DS_STATE
+			if st and st.step == "done" then
+				State.Stage = "¡Dragonstorm listo!"
+				State.ProgressPercent = 100
+				State.Action = "Ya tienes Dragonstorm"
+				State.Status = "Completado"
+			else
+				State.Status = "main se detuvo (mira la consola)"
+			end
 		else
 			State.Status = "main.lua ejecutándose"
 		end
-		RefreshHUD()
 	end)
+end
+
+if autoResume then
+	task.defer(StartDragonstorm)
 end
 
 local function StopDragonstorm()
@@ -1698,10 +1761,11 @@ AfkBtn.MouseButton1Click:Connect(function()
 end)
 
 RefreshBtn.MouseButton1Click:Connect(function()
-	Core.inventory(true)
-	Core.dojoQuest(true)
-	RefreshHUD()
-	FooterLabel.Text = "Divinity Hub • Inventario y Dojo actualizados"
+	task.spawn(function()
+		UpdateCachedData(true)
+		RefreshHUD()
+		FooterLabel.Text = "Divinity Hub • Inventario y Dojo actualizados"
+	end)
 end)
 
 MarineNowBtn.MouseButton1Click:Connect(function()
