@@ -1,14 +1,31 @@
--- Dragonstorm | main: revisa en qué paso vas y ejecuta el módulo que toca
+-- Dragonstorm | main: progresión completa (13 pasos)
+-- Revisa en qué paso vas y ejecuta el módulo que toca.
 -- Para parar todo: _G.DS_MAIN = false
+--
+-- Orden que sigue:
+--   1) Dragon Breath (Sabi) -> 2) maestría 400 -> 3) Bones/Fire Essence ->
+--   4) Dragon Talon (Uzoth) -> 5) maestría 500 -> 6) 10 Dragon Scales ->
+--   7) Dojo (White..Black, Orange/Blue son manuales) -> 8) Blaze Embers ->
+--   9) Volcanic Magnet -> 10) Dragon Tether -> 11) Prehistoric (2 Eggs + 10 Bones)
+--   12) verificar materiales -> 13) craftear Dragonstorm.
+--
+-- NOTA: los módulos se descargan del repo. Sube los archivos nuevos a GitHub
+-- (rama main) antes de ejecutar main.lua en el juego.
 
 local BASE = "https://raw.githubusercontent.com/divinelytus-sys/DRAGONSTORM/refs/heads/main/"
 
 local CFG = {
-    BREATH = "Dragon Claw",   -- nombre en código de Dragon Breath
-    TALON  = "Dragon Talon",
-    GOAL_BREATH = 400,
-    GOAL_TALON  = 500,
-    CHECK_EVERY = 0.2,        -- cada cuántos seg revisa el progreso
+    BREATH        = "Dragon Claw",   -- nombre interno de Dragon Breath
+    TALON         = "Dragon Talon",
+    GOAL_BREATH   = 400,
+    GOAL_TALON    = 500,
+    SCALES        = 10,              -- tus notas: 10 (receta real usa 5)
+    EMBERS_CRAFT  = 30,              -- receta Dragonstorm
+    EMBERS_MAGNET = 15,              -- receta Volcanic Magnet
+    EGGS          = 2,
+    BONES         = 10,
+    CHECK_EVERY   = 0.5,
+    MODULE_GRACE  = 6,               -- seg antes de considerar que un módulo se atascó
 }
 
 _G.DS_MAIN = false
@@ -20,7 +37,73 @@ local RS      = game:GetService("ReplicatedStorage")
 local plr     = Players.LocalPlayer
 local CommF   = RS:WaitForChild("Remotes"):WaitForChild("CommF_")
 
--- ───────── inicio: LO PRIMERO es unirse a Marines ─────────
+-- ───────── mar / nivel ─────────
+local SEA = {
+    [2753915549]     = 1, -- First Sea
+    [85211729168715] = 1, -- First Sea (place alterno)
+    [4442272183]     = 2, -- Second Sea
+    [79091703265657] = 2, -- Second Sea (place alterno)
+    [7449423635]     = 3, -- Third Sea
+    [100117331123089] = 3, -- Third Sea (place alterno)
+}
+local function sea() return SEA[game.PlaceId] end
+local SEA_NAME = {[1] = "First Sea", [2] = "Second Sea", [3] = "Third Sea"}
+local TRAVEL = {[1] = "TravelMain", [2] = "TravelDressrosa", [3] = "TravelZou"}
+
+local function requestTravel(n)
+    local cmd = TRAVEL[n]
+    if not cmd then return false end
+    warn(("[Main] viajando al %s (%s)... vuelve a ejecutar main al cargar."):format(SEA_NAME[n], cmd))
+    local ok = pcall(function() CommF:InvokeServer(cmd) end)
+    task.wait(3)
+    return ok
+end
+
+-- ───────── utilidades ─────────
+local function tool(name)
+    for _, c in ipairs({plr.Backpack, plr.Character}) do
+        local t = c and c:FindFirstChild(name)
+        if t then return t end
+    end
+end
+
+local function hasTool(name) return tool(name) ~= nil end
+
+local function mastery(t)
+    local lv = t and t:FindFirstChild("Level")
+    return lv and tonumber(lv.Value) or 0
+end
+
+local function hasEssence()
+    local C = _G.DS_CORE
+    if C and C.findItem and C.findItem("fire essence") then return true end
+    for _, c in ipairs({plr.Backpack, plr.Character}) do
+        for _, t in ipairs(c and c:GetChildren() or {}) do
+            local n = tostring(t.Name):lower()
+            if n:find("fire") and n:find("essence") then return true end
+        end
+    end
+    return false
+end
+
+local function countAny(names)
+    local C = _G.DS_CORE
+    if not C then return 0 end
+    local best = 0
+    for _, n in ipairs(names) do
+        local v = C.itemCount(n)
+        if v > best then best = v end
+    end
+    return best
+end
+
+local function eggs()  return countAny({"Dragon Egg", "DragonEgg"}) end
+local function bones() return countAny({"Dinosaur Bone", "Dino Bone", "DinoBone", "Bone"}) end
+local function scales() return countAny({"Dragon Scale", "Dragon Scales"}) end
+local function embers() return countAny({"Blaze Ember", "Blaze Embers"}) end
+local function scrap() return countAny({"Scrap Metal"}) end
+
+-- ───────── equipos ─────────
 local function joinMarines()
     for attempt = 1, 6 do
         if plr.Team and plr.Team.Name == "Marines" then return true end
@@ -32,130 +115,337 @@ local function joinMarines()
         if plr.Team and plr.Team.Name == "Marines" then break end
         warn("[Main] no pude unirme a Marines (intento " .. attempt .. "/6), reintento...")
     end
-    local ok = plr.Team and plr.Team.Name == "Marines"
     print("[Main] equipo:", plr.Team and plr.Team.Name or "ninguno")
-    return ok
-end
-joinMarines()
-
-if not game:IsLoaded() then game.Loaded:Wait() end
-
-local char0 = plr.Character or plr.CharacterAdded:Wait()
-char0:WaitForChild("HumanoidRootPart", 15)
-plr:WaitForChild("Backpack", 15)
-task.wait(1) -- deja que carguen las herramientas antes de decidir el paso
-
-local function tool(name)
-    for _, c in ipairs({plr.Backpack, plr.Character}) do
-        local t = c and c:FindFirstChild(name)
-        if t then return t end
-    end
+    return plr.Team and plr.Team.Name == "Marines"
 end
 
-local function mastery(t)
-    local lv = t and t:FindFirstChild("Level")
-    return lv and lv.Value or 0
-end
-
-local function hasEssence()
-    local ok, inv = pcall(function() return CommF:InvokeServer("getInventory") end)
-    if ok and type(inv) == "table" then
-        for _, it in ipairs(inv) do
-            local n = tostring(it.Name):lower()
-            if n:find("fire") and n:find("essence") then return true end
-        end
-    end
-    for _, c in ipairs({plr.Backpack, plr.Character}) do
-        for _, t in ipairs(c and c:GetChildren() or {}) do
-            local n = t.Name:lower()
-            if n:find("fire") and n:find("essence") then return true end
-        end
-    end
-    return false
-end
-
--- se revisa una sola vez; después lo actualiza fase_huesos al conseguirla
-_G.DS_ESSENCE = hasEssence()
-
--- en qué paso estás (solo lecturas baratas)
-local function state()
-    if tool("Dragonstorm") then return "listo" end
-
-    local talon = tool(CFG.TALON)
-    if talon then
-        if mastery(talon) < CFG.GOAL_TALON then return "fase2" end
-        return "fase3"
-    end
-
-    local breath = tool(CFG.BREATH)
-    if not breath then return "sin_breath" end
-    if mastery(breath) < CFG.GOAL_BREATH then return "fase1" end
-
-    if _G.DS_ESSENCE then return "comprar_talon" end
-    return "fase_huesos"
-end
-
-local function stopAll()
-    _G.DS_RUN = false
-    _G.FE_RUN = false
-    _G.HU_RUN = false
-    _G.DJ_RUN = false
-    task.wait(0.15)
-end
-
+-- ───────── carga de módulos ─────────
 local function run(name)
     local url = BASE .. name .. ".lua"
     local okG, src = pcall(function() return game:HttpGet(url) end)
     if not okG or type(src) ~= "string" or src:sub(1, 3) == "404" then
-        warn("[Main] no pude descargar " .. url .. " (revisa que el archivo exista con ese nombre exacto)")
-        return
+        warn("[Main] no pude descargar " .. url)
+        warn("[Main] revisa que " .. name .. ".lua exista en GitHub (rama main).")
+        return false
     end
     local fn, cerr = loadstring(src)
     if not fn then
-        warn("[Main] el archivo " .. name .. ".lua tiene un error: " .. tostring(cerr))
-        return
+        warn("[Main] " .. name .. ".lua tiene un error: " .. tostring(cerr))
+        return false
     end
     local ok, err = pcall(fn)
     if not ok then warn("[Main] error ejecutando " .. name .. ": " .. tostring(err)) end
+    return ok
 end
 
-local MESSAGES = {
-    sin_breath     = "No tienes Dragon Breath. Compralo con Sabi (Kingdom of Rose).",
-    listo          = "Ya tienes Dragonstorm.",
+local FLAGS = {
+    fase1              = "_G.DS_RUN",
+    fase2              = "_G.DS_RUN",
+    ["fase_huesos"]    = "_G.HU_RUN",
+    ["comprar_breath"] = "_G.CB_RUN",
+    ["comprar_talon"]  = nil,
+    fase3              = "_G.DJ_RUN",
+    ["fase_scales"]    = "_G.DS_SCALES_RUN",
+    ["fase_dragon_hunter"] = "_G.DH_RUN",
+    ["fase_magnet"]    = "_G.MG_RUN",
+    ["aprender_tether"] = "_G.TT_RUN",
+    ["fase_prehistoric"] = "_G.PH_RUN",
+    ["fase_dragonstorm"] = "_G.DS_CRAFT_RUN",
 }
 
-run("core") -- vuelo + noclip + anti stun para los módulos
+local function stopAll()
+    _G.DS_RUN, _G.HU_RUN, _G.FE_RUN, _G.DJ_RUN = false, false, false, false
+    _G.CB_RUN, _G.DS_SCALES_RUN, _G.DH_RUN, _G.MG_RUN = false, false, false, false
+    _G.TT_RUN, _G.PH_RUN, _G.DS_CRAFT_RUN = false, false, false
+    task.wait(0.3)
+end
 
+local function moduleRunning(name)
+    local expr = FLAGS[name]
+    if not expr then return false end
+    return _G[expr:gsub("^_G%.", "")] == true
+end
+
+-- ───────── estado ─────────
+local noQuest = 0
+
+local function state()
+    local C = _G.DS_CORE
+    if not C then return "core_missing", "core.lua no se cargó." end
+
+    if hasTool("Dragonstorm") then
+        return "done", "¡Ya tienes Dragonstorm!"
+    end
+
+    local talon  = tool(CFG.TALON)
+    local breath = tool(CFG.BREATH)
+
+    -- 1-2) Dragon Breath
+    if not breath and not talon then
+        if sea() == 2 then
+            return "comprar_breath", "Comprando Dragon Breath con Sabi (1,500 Fragmentos)..."
+        end
+        if (C.level() or 0) >= 700 then
+            return "travel2", "Viajando al Second Sea para comprar Dragon Breath (nivel 700+)..."
+        end
+        return "need_level700",
+            "Necesitas nivel 700 para pasar al Second Sea y comprar Dragon Breath."
+    end
+    if breath and mastery(breath) < CFG.GOAL_BREATH and not talon then
+        return "fase1", ("Subiendo Dragon Breath: %d/%d de maestría..."):format(mastery(breath), CFG.GOAL_BREATH)
+    end
+
+    -- 3-4) Fire Essence + Dragon Talon
+    if not talon then
+        if sea() == 3 then
+            if not hasEssence() then
+                return "fase_huesos", "Farmando Bones en Haunted Castle y buscando Fire Essence (50 huesos por intento)..."
+            end
+            return "comprar_talon", "Comprando Dragon Talon con Uzoth (Fire Essence + 3M Beli + 5,000 Frags)..."
+        end
+        if (C.level() or 0) >= 1500 then
+            return "travel3", "Viajando al Third Sea para farmear Fire Essence y comprar Dragon Talon (nivel 1500+)..."
+        end
+        return "need_level1500",
+            "Necesitas nivel 1500 para pasar al Third Sea y conseguir Fire Essence + Dragon Talon."
+    end
+
+    -- 5) maestría Dragon Talon
+    if mastery(talon) < CFG.GOAL_TALON then
+        return "fase2", ("Subiendo Dragon Talon: %d/%d de maestría..."):format(mastery(talon), CFG.GOAL_TALON)
+    end
+
+    -- 6) Dragon Scales
+    if sea() ~= 3 then
+        if (C.level() or 0) >= 1500 then
+            return "travel3", "Viajando al Third Sea para farmear Dragon Scales en Hydra Island..."
+        end
+        return "need_level1500", "Necesitas nivel 1500 y el Third Sea para farmear Dragon Scales."
+    end
+    if scales() < CFG.SCALES then
+        return "fase_scales", ("Farmando Dragon Scales en Hydra: %d/%d..."):format(scales(), CFG.SCALES)
+    end
+
+    -- 7) Dojo
+    local q        = C.dojoQuest()
+    local owned    = C.ownedBelt()
+    local ownedRank = C.beltRank(owned)
+    local target   = q and q.target
+    local progress = q and q.progress or 0
+    local goal     = q and q.goal or 0
+
+    if target and goal > 0 and progress >= goal then
+        return "claim", ("Quest %s completa. Reclamando cinturón..."):format(target)
+    end
+
+    -- 7a) las quests farmeables del Dojo tienen prioridad (White/Yellow/Green/Purple/Red)
+    if target == "White" or target == "Yellow" or target == "Green"
+        or target == "Purple" or target == "Red" then
+        return "fase3", ("Haciendo quests del Dojo: cinturón %s (%s/%s)..."):format(
+            target, tostring(progress), tostring(goal))
+    end
+
+    -- 7b) Black: completar el evento Prehistoric y juntar 3 DinoBones nuevos
+    if target == "Black" then
+        _G.DS_PH_KEEP  = true
+        _G.DS_PH_EGGS  = 0
+        _G.DS_PH_BONES = bones() + 3 -- la quest pide 3 huesos NUEVOS
+        return "fase_prehistoric",
+            ("Prueba Black: completa el evento Prehistoric y recoge 3 huesos nuevos (tienes %d)..."):format(bones())
+    end
+
+    -- si no hay quest y no sabemos el cinturón, dejamos intentar materiales
+    if not target and ownedRank == 0 then ownedRank = 2 end
+
+    -- 8-9) Blaze Embers + Volcanic Magnet (se puede con Yellow en adelante).
+    -- Se hace mientras el Dojo está en Orange/Blue (manual) o en cooldown;
+    -- nunca interrumpe una quest farmeable ni la prueba Black.
+    local magnet    = C.findItem("Volcanic Magnet")
+    local emberNeed = magnet and CFG.EMBERS_CRAFT or (CFG.EMBERS_CRAFT + CFG.EMBERS_MAGNET)
+    if ownedRank >= 2 and embers() < emberNeed then
+        _G.DS_EMBER_TARGET = emberNeed
+        return "fase_dragon_hunter",
+            ("Farmando Blaze Embers con el Dragon Hunter: %d/%d..."):format(embers(), emberNeed)
+    end
+    if ownedRank >= 2 and not magnet then
+        return "fase_magnet",
+            ("Crafteando Volcanic Magnet (Scrap %d/10, Embers %d/15)..."):format(scrap(), embers())
+    end
+
+    -- 7c) quests manuales del Dojo
+    if target == "Orange" then
+        return "manual_belt",
+            "Dojo Belt Orange (Diplomacy): haz un intercambio con otro jugador (pareja.lua/ayudante.lua o a mano). main lo reclama solo al completarse."
+    elseif target == "Blue" then
+        return "manual_belt",
+            "Dojo Belt Blue (Saikeirei): suelta una fruta y recógela con otro jugador (pareja.lua/ayudante.lua). main lo reclama solo al completarse."
+    elseif target then
+        return "fase3", ("Haciendo quests del Dojo: cinturón %s (%s/%s)..."):format(
+            target, tostring(progress), tostring(goal))
+    end
+
+    -- sin quest: Dojo terminado, en cooldown, o no se pudo leer
+    if not target and not owned then
+        noQuest = noQuest + 1
+        if noQuest < 3 then
+            return "dojo_check", "Revisando si el Dojo Trainer tiene quests..."
+        end
+    else
+        noQuest = 0
+    end
+    if owned and owned ~= "Black" then
+        return "dojo_wait",
+            ("Dojo en cooldown (12h). Cinturón actual: %s. Vuelve a ejecutar main cuando haya quests nuevas."):format(owned)
+    end
+
+    -- 10) Dragon Tether
+    if not C.hasTether() then
+        if _G.DS_TETHER_NEEDS_MANUAL then
+            return "tether_manual",
+                "No pude aprender Dragon Tether por script. Habla con el Dragon Wizard (sala izquierda del Dojo), pulsa 'Dragon Tether' y di Yes; luego ejecuta _G.DS_TETHER=true y vuelve a correr main."
+        end
+        return "aprender_tether", "Aprendiendo Dragon Tether con el Dragon Wizard..."
+    end
+
+    -- 11) Prehistoric: 2 Dragon Eggs + 10 Dinosaur Bones
+    local e, b = eggs(), bones()
+    if e < CFG.EGGS or b < CFG.BONES then
+        _G.DS_PH_KEEP  = false
+        _G.DS_PH_EGGS  = CFG.EGGS
+        _G.DS_PH_BONES = CFG.BONES
+        return "fase_prehistoric",
+            ("Prehistoric: Eggs %d/%d, Bones %d/%d..."):format(e, CFG.EGGS, b, CFG.BONES)
+    end
+
+    -- 12-13) craft
+    if _G.DS_CRAFT_NEEDS_MANUAL then
+        return "craft_manual",
+            "El craft de Dragonstorm falló. Revisa Red Belt, materiales y el nombre del item; luego vuelve a ejecutar main."
+    end
+    return "fase_dragonstorm", "Crafteando Dragonstorm con el Dragon Hunter..."
+end
+
+-- ───────── reporte inicial ─────────
+local function report()
+    local C = _G.DS_CORE
+    if not C then return end
+    print("[Main] ─── Dragonstorm: estado actual ───")
+    print(("[Main] Mar: %s | Nivel: %s | Beli: %s | Frags: %s"):format(
+        SEA_NAME[sea()] or tostring(game.PlaceId), tostring(C.level()), tostring(C.beli()), tostring(C.frags())))
+    print(("[Main] Breath %s | Talon %s | Scales %d | Embers %d | Scrap %d | Eggs %d | Bones %d | Tether %s"):format(
+        hasTool(CFG.BREATH) and tostring(mastery(tool(CFG.BREATH))) or "-",
+        hasTool(CFG.TALON) and tostring(mastery(tool(CFG.TALON))) or "-",
+        scales(), embers(), scrap(), eggs(), bones(), C.hasTether() and "sí" or "no"))
+    local q = C.dojoQuest(true)
+    print("[Main] Dojo quest:", q and (q.target or "sin quest") or "sin respuesta",
+        q and q.target and ("(" .. tostring(q.progress) .. "/" .. tostring(q.goal) .. ")") or "")
+    print("[Main] ─────────────────────────────────")
+end
+
+-- ───────── arranque ─────────
+joinMarines()
+if not game:IsLoaded() then game.Loaded:Wait() end
+local char0 = plr.Character or plr.CharacterAdded:Wait()
+char0:WaitForChild("HumanoidRootPart", 15)
+plr:WaitForChild("Backpack", 15)
+task.wait(1)
+
+if not run("core") then
+    _G.DS_MAIN = false
+    return
+end
+task.wait(0.4)
+report()
+
+-- ───────── bucle principal ─────────
 task.spawn(function()
-    local current, talonFails = nil, 0
+    local active, activeSince = nil, 0
+    local lastMsg, claimTries = nil, 0
+    local stoppedAt = nil
+
     while _G.DS_MAIN do
-        local s = state()
-        if s ~= current then
-            current = s
+        local s, msg = state()
+        local sleepFor = CFG.CHECK_EVERY
+
+        if s ~= active then
             stopAll()
-            print("[Main] paso actual: " .. s)
-            if MESSAGES[s] then
-                warn("[Main] " .. MESSAGES[s])
-                if s ~= "sin_breath" then break end
-            else
+            active, activeSince = s, os.clock()
+            lastMsg, claimTries, stoppedAt = nil, 0, nil
+            if s ~= "claim" and s ~= "manual_belt" and s ~= "dojo_wait"
+                and s ~= "dojo_check" and s ~= "done" and s ~= "core_missing"
+                and s ~= "tether_manual" and s ~= "craft_manual"
+                and s ~= "travel2" and s ~= "travel3"
+                and s ~= "need_level700" and s ~= "need_level1500" then
+                print("[Main] paso: " .. s)
                 run(s)
-                if s == "comprar_talon" then
-                    for _ = 1, 15 do -- espera hasta 3 seg, pero sale apenas aparezca
-                        if tool(CFG.TALON) then break end
-                        task.wait(0.2)
-                    end
-                    if not tool(CFG.TALON) then
-                        talonFails = talonFails + 1
-                        if talonFails >= 3 then
-                            warn("[Main] No pude comprar Dragon Talon (revisa Beli, Fragmentos y la Fire Essence)")
-                            break
-                        end
-                        _G.DS_ESSENCE = hasEssence()
-                        current = nil -- vuelve a evaluar
-                    end
-                end
+                activeSince = os.clock()
             end
         end
-        task.wait(CFG.CHECK_EVERY)
+
+        if msg and msg ~= lastMsg then
+            lastMsg = msg
+            print("[Main] " .. msg)
+        end
+
+        if s == "done" or s == "core_missing" or s == "need_level700"
+            or s == "need_level1500" or s == "tether_manual" or s == "craft_manual" then
+            _G.DS_MAIN = false
+
+        elseif s == "travel2" or s == "travel3" then
+            requestTravel(s == "travel2" and 2 or 3)
+            -- tras el teleport el mapa recarga; main debe volver a ejecutarse
+            _G.DS_MAIN = false
+
+        elseif s == "claim" then
+            local C = _G.DS_CORE
+            local ok = C and C.claimDojo and C.claimDojo()
+            claimTries = claimTries + 1
+            if ok then
+                _G.DS_DOJO_BLOCKED = nil
+                _G.DS_BLACK_QUEST = nil
+                _G.DS_PH_KEEP = nil
+                print("[Main] cinturón reclamado. Sigo con el siguiente paso.")
+                active = nil
+            elseif claimTries >= 4 then
+                warn("[Main] no pude reclamar la quest del Dojo. Vuelve a ejecutar main.")
+                _G.DS_MAIN = false
+            end
+            sleepFor = 2
+
+        elseif s == "manual_belt" then
+            local C = _G.DS_CORE
+            if C and C.claimDojo and C.claimDojo() then
+                _G.DS_DOJO_BLOCKED = nil
+                print("[Main] quest manual completada. Reclamando cinturón...")
+                active = nil
+            end
+            sleepFor = 2
+
+        elseif s == "dojo_wait" then
+            sleepFor = 30
+
+        elseif s == "dojo_check" then
+            sleepFor = 2
+
+        else
+            -- módulo normal: si se detuvo sin cambiar de estado, esperar y avisar
+            local running = moduleRunning(s)
+            if not running then
+                if not stoppedAt then
+                    stoppedAt = os.clock()
+                elseif os.clock() - stoppedAt > CFG.MODULE_GRACE then
+                    warn("[Main] el módulo " .. s .. " se detuvo sin completar el paso.")
+                    warn("[Main] Revisa la consola (arriba) para ver el motivo. main se detiene.")
+                    _G.DS_MAIN = false
+                end
+            else
+                stoppedAt = nil
+            end
+        end
+
+        task.wait(sleepFor)
     end
+
+    stopAll()
+    print("[Main] detenido.")
 end)

@@ -1,34 +1,35 @@
 -- Dragonstorm | Fase 3: Dojo Trainer (cinturones)
--- Pide la misión al Dojo Trainer, la reclama al completarla y farmea mobs
--- en los cinturones que se pasan matando enemigos (White).
--- Los cinturones de mar (Yellow, Green, Red) y Purple los hace a mano: el script avisa y se detiene.
+-- Automatiza White, Yellow, Green, Purple y Red.
+-- Orange (intercambio con otro jugador), Blue (fruta con otro jugador) y
+-- Black (evento Prehistoric) necesitan ayuda/manual: el script avisa y se detiene.
 -- Para parar: _G.DJ_RUN = false
 
-if _G.DJ_LOADED then _G.DJ_RUN = false task.wait(0.25) end
+if _G.DJ_LOADED then _G.DJ_RUN = false task.wait(0.3) end
 _G.DJ_LOADED = true
 _G.DJ_RUN = true
 
 local CFG = {
     TOOL        = "Dragon Talon",
     TRAINER_POS = Vector3.new(5868.45, 1207.78, 870.82), -- Dojo Trainer (Hydra Island)
-    KILL_BELTS  = {White = true},   -- cinturones que se pasan matando mobs
-    AUTO_MOB    = true,             -- true = elige el mob según tu nivel y va a su isla
-    LEVEL_FARM  = false,            -- true = mientras no tengas el nivel máximo, fuerza la Isla de Chocolate (false = cinturón blanco usa la isla de tu nivel)
-    MIN_QUEST   = 1500,             -- solo misiones de Third Sea (nivel 1500+)
-    MAX_LEVEL   = 2800,             -- nivel máximo (ajústalo si tu juego tiene otro tope)
-    CHOCOLATE   = {["Cocoa Warrior"] = true, ["Chocolate Bar Battler"] = true}, -- mobs de la Isla de Chocolate
-    MOBS        = {},               -- solo si AUTO_MOB = false: nombres de mobs a farmear ({} = cualquiera)
+    AUTO_MOB    = true,
+    LEVEL_FARM  = false,
+    MIN_QUEST   = 1500,
+    MAX_LEVEL   = 2800,
+    CHOCOLATE   = {["Cocoa Warrior"] = true, ["Chocolate Bar Battler"] = true},
+    MOBS        = {},
     HEIGHT      = 20,
-    SPEED       = 250,   -- velocidad al farmear (ir hacia los mobs)
-    TRAVEL_SPEED = 180,  -- velocidad al viajar entre islas
+    SPEED       = 250,
+    TRAVEL_SPEED = 180,
     CLICK_DELAY = 0.06,
     BRING       = true,
     BRING_COUNT = 5,
     BRING_RANGE = 250,
-    CHOC_COUNT  = 60,   -- en Isla de Chocolate: junta todos los mobs de la isla
+    CHOC_COUNT  = 60,
     CHOC_RANGE  = 1500,
-    POLL        = 3,                -- seg entre revisiones del progreso de la misión
+    POLL        = 3,
     NO_RENDER   = false,
+    SEA_SPOT    = Vector3.new(-32975.9921875, 0, 25963.7109375), -- Rough Sea
+    ELITE_NAMES = {["Deandre"] = true, ["Urban"] = true, ["Diablo"] = true},
 }
 
 local THIRD_SEA = {[7449423635] = true, [100117331123089] = true}
@@ -47,8 +48,10 @@ local Core    = _G.DS_CORE
 local Players = game:GetService("Players")
 local RS      = game:GetService("ReplicatedStorage")
 local RunSvc  = game:GetService("RunService")
+local VIM     = game:GetService("VirtualInputManager")
 local VUser   = game:GetService("VirtualUser")
 local plr     = Players.LocalPlayer
+local CommF   = RS:WaitForChild("Remotes"):WaitForChild("CommF_")
 
 plr.Idled:Connect(function()
     VUser:CaptureController()
@@ -58,14 +61,7 @@ end)
 pcall(function() sethiddenproperty(plr, "SimulationRadius", math.huge) end)
 
 -- ───────── misión ─────────
-local function dojo(cmd)
-    local ok, res = pcall(function()
-        return RS:WaitForChild("Modules"):WaitForChild("Net")
-            :WaitForChild("RF/InteractDragonQuest")
-            :InvokeServer({NPC = "Dojo Trainer", Command = cmd})
-    end)
-    return ok and res or nil
-end
+local function dojo(cmd) return Core.dojo(cmd) end
 
 local function getRoot()
     local char = plr.Character
@@ -78,23 +74,20 @@ local function nearTrainer()
 end
 
 local function goTrainer()
-    Core.flyTo(CFrame.new(CFG.TRAINER_POS + Vector3.new(0, 4, 0)), CFG.TRAVEL_SPEED, function() return not _G.DJ_RUN end)
+    Core.flyTo(CFrame.new(CFG.TRAINER_POS + Vector3.new(0, 4, 0)), CFG.TRAVEL_SPEED,
+        function() return not _G.DJ_RUN end)
 end
 
--- ───────── farmeo ─────────
+-- ───────── farmeo de mobs normales ─────────
 local EXCLUDED = {BartiloQuest = true, Trainees = true, MarineQuest = true, CitizenQuest = true}
 
-local function cleanName(n)
-    return (tostring(n):gsub(" %p?Lv%.? %d+%p?", ""))
-end
+local function cleanName(n) return (tostring(n):gsub(" %p?Lv%.? %d+%p?", "")) end
 
--- nivel del jugador
 local function getLevel()
     local ok, v = pcall(function() return plr:WaitForChild("Data", 10):WaitForChild("Level", 10).Value end)
     return ok and tonumber(v) or nil
 end
 
--- busca el spawn de un mob en este mar (EnemySpawns)
 local function findSpawn(mob)
     local origin = workspace:FindFirstChild("_WorldOrigin")
     local spawns = origin and origin:FindFirstChild("EnemySpawns")
@@ -110,13 +103,11 @@ local function findSpawn(mob)
     end
 end
 
--- mob de la misión de nivel más alta que tu nivel permite y que existe en este mar
 local function pickMob(only, minReq)
     local level = getLevel()
     if not level then return nil end
     local okQ, Quests = pcall(function() return require(RS:WaitForChild("Quests")) end)
     if not okQ then return nil end
-
     local cands = {}
     for qname, group in pairs(Quests) do
         if not EXCLUDED[qname] then
@@ -130,7 +121,6 @@ local function pickMob(only, minReq)
         end
     end
     table.sort(cands, function(a, b) return a.req > b.req end)
-
     for _, c in ipairs(cands) do
         local pos = findSpawn(c.mob)
         if pos then return c.mob, pos, level, c.req end
@@ -144,7 +134,7 @@ local function refreshMob()
     local mob, pos, level, req
     local lv = getLevel()
     if CFG.LEVEL_FARM and lv and lv < CFG.MAX_LEVEL then
-        mob, pos, level, req = pickMob(CFG.CHOCOLATE) -- subir nivel: Isla de Chocolate
+        mob, pos, level, req = pickMob(CFG.CHOCOLATE)
     end
     if not mob then mob, pos, level, req = pickMob(nil, CFG.MIN_QUEST) end
     if mob and (mob ~= wantedMob) then
@@ -205,9 +195,9 @@ local function farmStep()
     if not alive then
         target = nearest(root)
         if not target then
-            -- no hay mobs cargados: ir a la isla del mob (o esperar a que reaparezcan)
             if spawnPos and (root.Position - spawnPos).Magnitude > 80 then
-                Core.flyTo(CFrame.new(spawnPos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.TRAVEL_SPEED, function() return not _G.DJ_RUN end)
+                Core.flyTo(CFrame.new(spawnPos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.TRAVEL_SPEED,
+                    function() return not _G.DJ_RUN end)
             end
         end
         return
@@ -219,13 +209,164 @@ local function farmStep()
         return
     end
 
-    if CFG.BRING then local choc = Core.CHOCOLATE[wantedMob or ""] == true
-        Core.bring(target, choc and CFG.CHOC_COUNT or CFG.BRING_COUNT, choc and CFG.CHOC_RANGE or CFG.BRING_RANGE) end
+    if CFG.BRING then
+        local choc = Core.CHOCOLATE[wantedMob or ""] == true
+        Core.bring(target, choc and CFG.CHOC_COUNT or CFG.BRING_COUNT, choc and CFG.CHOC_RANGE or CFG.BRING_RANGE)
+    end
     Core.hover(tr, CFG.HEIGHT)
     Core.buso()
     attacking = true
 end
 
+-- ───────── mar (Yellow / Red / Green) ─────────
+local function ensureBoat()
+    return Core.prepareBoat(function() return not _G.DJ_RUN end)
+end
+
+local function roughSeaPoint(boat)
+    local seat = boat and boat:FindFirstChild("VehicleSeat")
+    if not seat then return nil end
+    return Vector3.new(CFG.SEA_SPOT.X, seat.Position.Y, CFG.SEA_SPOT.Z)
+end
+
+local function findSeaTarget(kind)
+    local folder = workspace:FindFirstChild("Enemies")
+    if not folder then return end
+    local root = getRoot()
+    local best, bestD
+    for _, e in ipairs(folder:GetChildren()) do
+        local want = false
+        if kind == "red" then
+            want = (e.Name == "Terrorshark")
+        else
+            local health = e:FindFirstChild("Health")
+            if e:FindFirstChild("Engine") and health and health.Value > 0 then
+                want = true
+            else
+                local n = cleanName(e.Name)
+                want = (n == "Fish Crew Member" or n == "Shark" or n == "Piranha"
+                    or n:find("SeaBeast", 1, true) ~= nil)
+            end
+        end
+        if want then
+            local r = e:FindFirstChild("HumanoidRootPart") or e:FindFirstChild("Engine")
+            if r then
+                local d = root and (r.Position - root.Position).Magnitude or 0
+                if not bestD or d < bestD then best, bestD = e, d end
+            end
+        end
+    end
+    return best
+end
+
+local seaTarget = nil
+
+local function seaStep(kind)
+    attacking = false
+    local char = plr.Character
+    local hum  = char and char:FindFirstChildOfClass("Humanoid")
+    local root = getRoot()
+    if not (hum and root) or hum.Health <= 0 then seaTarget = nil return end
+
+    local boat = ensureBoat()
+    if not boat then return end
+
+    local tgt = findSeaTarget(kind)
+    if tgt then
+        seaTarget = tgt
+        local part = tgt:FindFirstChild("HumanoidRootPart") or tgt:FindFirstChild("Engine")
+        local th = tgt:FindFirstChildOfClass("Humanoid")
+        if part and (root.Position - part.Position).Magnitude > 400 then
+            Core.moveBoatTo(boat, part.Position, 350, function() return not _G.DJ_RUN end, 350)
+        elseif part and (root.Position - part.Position).Magnitude > 60 then
+            Core.flyTo(part.CFrame * CFrame.new(0, 20, 0), CFG.SPEED, function() return not _G.DJ_RUN end)
+        elseif th and th.Health > 0 then
+            Core.bring(tgt, CFG.BRING_COUNT, CFG.BRING_RANGE)
+            Core.hover(part, CFG.HEIGHT)
+            attacking = true
+        elseif part then
+            Core.hitPart(part)
+            for _, k in ipairs({Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V}) do
+                VIM:SendKeyEvent(true, k, false, game)
+                VIM:SendKeyEvent(false, k, false, game)
+            end
+        end
+        return
+    end
+
+    -- sin objetivo: navegar al Rough Sea para provocar eventos
+    local dest = roughSeaPoint(boat)
+    if dest and (boat.VehicleSeat.Position - dest).Magnitude > 300 then
+        Core.moveBoatTo(boat, dest, 350, function() return not _G.DJ_RUN end, 300)
+    else
+        task.wait(1)
+    end
+end
+
+local function dangerLevel()
+    local ok, gui = pcall(function() return plr.PlayerGui:WaitForChild("Main", 5) end)
+    local compass = ok and gui and gui:FindFirstChild("Compass")
+    local frame = compass and compass:FindFirstChild("Frame")
+    local dl = frame and frame:FindFirstChild("DangerLevel")
+    if not dl or not dl.Visible then return nil end
+    local label = dl:FindFirstChild("TextLabel")
+    return tonumber(label and label.Text)
+end
+
+local function greenStep()
+    attacking = false
+    local boat = ensureBoat()
+    if not boat then return end
+    local lv = dangerLevel()
+    if lv and lv >= 4 then
+        task.wait(1)
+        return
+    end
+    local dest = roughSeaPoint(boat)
+    if dest and (boat.VehicleSeat.Position - dest).Magnitude > 300 then
+        Core.moveBoatTo(boat, dest, 350, function() return not _G.DJ_RUN end, 300)
+    else
+        task.wait(1)
+    end
+end
+
+-- ───────── Elite Pirates (Purple) ─────────
+local lastElite = 0
+local function purpleStep()
+    attacking = false
+    local root = getRoot()
+    if not root then return end
+
+    local folder = workspace:FindFirstChild("Enemies")
+    local best
+    if folder then
+        for _, e in ipairs(folder:GetChildren()) do
+            if CFG.ELITE_NAMES[e.Name] then
+                local h, r = e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
+                if h and r and h.Health > 0 then best = e break end
+            end
+        end
+    end
+
+    if not best and os.clock() - lastElite > 10 then
+        lastElite = os.clock()
+        pcall(function() CommF:InvokeServer("EliteHunter") end)
+        return
+    end
+    if not best then task.wait(1) return end
+
+    local tr = best:FindFirstChild("HumanoidRootPart")
+    if (root.Position - tr.Position).Magnitude > 60 then
+        Core.flyTo(tr.CFrame * CFrame.new(0, CFG.HEIGHT, 0), CFG.SPEED, function() return not _G.DJ_RUN end)
+        return
+    end
+    Core.bring(best, CFG.BRING_COUNT, CFG.BRING_RANGE)
+    Core.hover(tr, CFG.HEIGHT)
+    Core.buso()
+    attacking = true
+end
+
+-- ───────── golpes ─────────
 task.spawn(function()
     while _G.DJ_RUN do
         if attacking then
@@ -241,8 +382,9 @@ Core.enable()
 
 local mode, lastPoll, lastBelt = "quest", 0, nil
 
-local function stop(msg)
+local function stop(msg, blocked)
     _G.DJ_RUN = false
+    if blocked then _G.DS_DOJO_BLOCKED = msg end
     warn("[Dojo] " .. msg)
 end
 
@@ -253,14 +395,19 @@ local function questStep()
     local q = dojo("RequestQuest")
     local quest = type(q) == "table" and q.Quest
     if not quest then
-        stop("El Dojo Trainer no tiene misión disponible (¿espera de cooldown? vuelve mañana o ya terminaste los cinturones).")
+        stop("El Dojo Trainer no tiene misión disponible (cooldown de 12h o ya terminaste).")
         return
     end
 
     if quest.Progress and quest.Goal and quest.Progress >= quest.Goal then
         print("[Dojo] misión completa, reclamando:", quest.BeltName)
-        print("[Dojo] ClaimQuest:", dojo("ClaimQuest"))
-        task.wait(1)
+        if Core.claimDojo then
+            Core.claimDojo()
+        else
+            print("[Dojo] ClaimQuest:", dojo("ClaimQuest"))
+        end
+        task.wait(1.5)
+        mode, lastBelt = "quest", nil
         return
     end
 
@@ -270,13 +417,37 @@ local function questStep()
         print("[Dojo] cinturón actual: " .. belt, "progreso:", quest.Progress, "/", quest.Goal)
     end
 
-    if CFG.KILL_BELTS[belt] then
+    if belt == "White" then
         refreshMob()
         mode = "farm"
-        lastPoll = os.clock()
+    elseif belt == "Yellow" or belt == "Red" then
+        mode = "sea"
+    elseif belt == "Green" then
+        mode = "green"
+    elseif belt == "Purple" then
+        mode = "purple"
+    elseif belt == "Black" then
+        _G.DS_BLACK_QUEST = true
+        stop("Cinturón Black aceptado. main.lua debe correr fase_prehistoric (evento + 3 huesos) y luego volver al Dojo.", true)
+    elseif belt == "Orange" then
+        stop("Cinturón Orange: necesitas completar un intercambio con otro jugador (manual o pareja.lua).", true)
+    elseif belt == "Blue" then
+        stop("Cinturón Blue: necesitas tirar/recoger una fruta con otro jugador (manual o pareja.lua).", true)
     else
-        stop("El cinturón " .. belt .. " es de eventos de mar / jefes: hazlo a mano y vuelve a ejecutar.")
+        stop("Cinturón " .. belt .. " no soportado todavía.", true)
     end
+    lastPoll = os.clock()
+end
+
+local function pollQuest()
+    local q = dojo("RequestQuest")
+    local quest = type(q) == "table" and q.Quest
+    if quest and quest.Progress and quest.Goal and quest.Progress >= quest.Goal then
+        attacking = false
+        mode = "quest"
+        return true
+    end
+    return false
 end
 
 task.spawn(function()
@@ -286,20 +457,20 @@ task.spawn(function()
                 questStep()
                 task.wait(0.5)
             else
-                local s, e = pcall(farmStep)
+                local s, e
+                if mode == "farm" then s, e = pcall(farmStep)
+                elseif mode == "sea" then s, e = pcall(function() seaStep(lastBelt == "Red" and "red" or "yellow") end)
+                elseif mode == "green" then s, e = pcall(greenStep)
+                elseif mode == "purple" then s, e = pcall(purpleStep)
+                end
                 if not s then warn("[Dojo] " .. tostring(e)) end
+
                 if os.clock() - lastPoll >= CFG.POLL then
                     lastPoll = os.clock()
-                    refreshMob() -- por si subiste de nivel
-                    local q = dojo("RequestQuest")
-                    local quest = type(q) == "table" and q.Quest
-                    if quest and quest.Progress and quest.Goal then
-                        if quest.Progress >= quest.Goal then
-                            attacking = false
-                            mode = "quest"
-                        end
-                    elseif q ~= nil and not quest then
-                        mode = "quest"
+                    if mode == "farm" then refreshMob() end
+                    if pollQuest() then
+                        -- vuelve al trainer para reclamar
+                        attacking = false
                     end
                 end
                 task.wait(0.12)

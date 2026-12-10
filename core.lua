@@ -244,6 +244,19 @@ function Core.punch()
     end))
 end
 
+-- golpe directo a una parte cualquiera (rocas del volcán, etc.)
+function Core.hitPart(part)
+    if not part then return false end
+    if net.attack and net.hit then
+        local ok = pcall(function()
+            net.attack:FireServer(0)
+            net.hit:FireServer(part, {})
+        end)
+        if ok then return true end
+    end
+    return false
+end
+
 -- ───────── bring: junta mobs del mismo tipo bajo el objetivo ─────────
 local ignored = setmetatable({}, {__mode = "k"})
 local brought = setmetatable({}, {__mode = "k"})
@@ -419,6 +432,395 @@ function Core.chocolate()
         if mob then print("[Core] Isla de Chocolate: " .. mob) end
     end
     if chocCache then return chocCache[1], chocCache[2] end
+end
+
+-- ════════════════════════════════════════════════════════════════════
+-- Inventario / datos / NPC / remotos / barco
+-- (lo usan los módulos nuevos: Dragon Hunter, magnet, Prehistoric, etc.)
+-- ════════════════════════════════════════════════════════════════════
+
+local THIRD_SEA = {[7449423635] = true, [100117331123089] = true}
+function Core.thirdSea() return THIRD_SEA[game.PlaceId] == true end
+function Core.placeId() return game.PlaceId end
+
+-- inventario: ItemReplicationService (igual que Banana) + respaldo getInventory
+local ItemRS, ItemCfg
+task.spawn(function()
+    pcall(function()
+        ItemRS  = require(RS:WaitForChild("ItemReplicationService", 20))
+        ItemCfg = require(RS:WaitForChild("ItemConfig", 20))
+    end)
+end)
+
+local invCache, invT = {}, -10
+
+local function scanInventory()
+    local out = {}
+    if ItemRS and ItemCfg then
+        local ok = pcall(function()
+            local keys = ItemRS.KEYS
+            for _, it in ipairs(ItemRS:GetItems(keys.QUANTITY)) do
+                if it.Value and it.Value > 0 then
+                    local ok2, def = pcall(function() return ItemCfg.match(it.ItemId):unwrap() end)
+                    if ok2 and def and def.Display then
+                        local name = def.Display.Name or (def.Index and def.Index.StorageKey)
+                        if name then out[name] = (out[name] or 0) + it.Value end
+                    end
+                end
+            end
+        end)
+        if ok and next(out) then return out end
+    end
+    local ok, inv = pcall(function()
+        return RS:WaitForChild("Remotes"):WaitForChild("CommF_"):InvokeServer("getInventory")
+    end)
+    if ok and type(inv) == "table" then
+        for _, it in ipairs(inv) do
+            if type(it) == "table" and it.Name then
+                local n = tonumber(it.Count or it.Amount or it.Quantity) or 1
+                out[it.Name] = (out[it.Name] or 0) + n
+            end
+        end
+    end
+    return out
+end
+
+function Core.inventory()
+    if os.clock() - invT > 1 then
+        invT = os.clock()
+        invCache = scanInventory()
+    end
+    return invCache or {}
+end
+
+function Core.itemCount(name)
+    local inv, low = Core.inventory(), tostring(name):lower()
+    if inv[name] then return inv[name] end
+    for k, v in pairs(inv) do
+        if tostring(k):lower() == low then return v end
+    end
+    return 0
+end
+
+function Core.hasItem(name, n) return Core.itemCount(name) >= (n or 1) end
+
+-- primer item cuyo nombre contenga "pattern"
+function Core.findItem(pattern)
+    local low = tostring(pattern):lower()
+    for k, v in pairs(Core.inventory()) do
+        if v > 0 and tostring(k):lower():find(low, 1, true) then return k, v end
+    end
+end
+
+local function dataValue(key)
+    local d = plr:FindFirstChild("Data")
+    if not d then return nil end
+    local v = d:FindFirstChild(key)
+    if not v then return nil end
+    return tonumber(v.Value) or v.Value
+end
+Core.dataValue = dataValue
+function Core.beli() return tonumber(dataValue("Beli")) or tonumber(dataValue("Money")) or 0 end
+function Core.frags() return tonumber(dataValue("Fragments")) or tonumber(dataValue("Fragment")) or 0 end
+function Core.level() return tonumber(dataValue("Level")) or 0 end
+
+-- ───────── Dojo: cinturones ─────────
+-- Los cinturones NO son items del inventario: se deducen de la quest del Dojo.
+local BELT_ORDER = {"White", "Yellow", "Orange", "Green", "Blue", "Purple", "Red", "Black"}
+local BELT_PREV = {
+    White = nil, Yellow = "White", Orange = "Yellow", Green = "Orange",
+    Blue = "Green", Purple = "Blue", Red = "Purple", Black = "Red",
+}
+Core.BELT_ORDER = BELT_ORDER
+Core.BELT_PREV  = BELT_PREV
+
+function Core.beltRank(name)
+    for i, n in ipairs(BELT_ORDER) do if n == name then return i end end
+    return 0
+end
+
+-- respaldo: algunos usuarios tienen el cinturón como item
+function Core.belt()
+    local inv = Core.inventory()
+    for i = #BELT_ORDER, 1, -1 do
+        local color = BELT_ORDER[i]
+        for k, v in pairs(inv) do
+            local low = tostring(k):lower()
+            if v > 0 and low:find("belt", 1, true) and low:find(color:lower(), 1, true) then
+                return color
+            end
+        end
+    end
+end
+
+-- Consulta la quest actual del Dojo (cache 2 s).
+-- Devuelve nil si no se pudo, o { target=, progress=, goal=, owned= }
+local questCacheT, questCacheV = -10, nil
+function Core.dojoQuest(force)
+    if not force and questCacheV and os.clock() - questCacheT < 2 then return questCacheV end
+    local res = Core.dojo("RequestQuest")
+    questCacheT = os.clock()
+    local q = type(res) == "table" and res.Quest or nil
+    if q then
+        local target = tostring(q.BeltName)
+        questCacheV = {
+            target   = target,
+            progress = tonumber(q.Progress) or 0,
+            goal     = tonumber(q.Goal) or 0,
+            owned    = BELT_PREV[target],
+        }
+    else
+        questCacheV = { target = nil, owned = _G.DS_BELT_OWNED, raw = res }
+    end
+    return questCacheV
+end
+
+-- Reclama la quest del Dojo si ya está completa. Devuelve true si reclamó.
+function Core.claimDojo()
+    local res = Core.dojo("RequestQuest")
+    local q = type(res) == "table" and res.Quest or nil
+    if not q then return false end
+    if (tonumber(q.Progress) or 0) >= (tonumber(q.Goal) or 1) then
+        Core.dojo("ClaimQuest")
+        _G.DS_BELT_OWNED = tostring(q.BeltName)
+        questCacheT, questCacheV = -10, nil
+        return true
+    end
+    return false
+end
+
+-- Cinturón que ya tienes (deducido de la quest o de lo reclamado en esta sesión)
+function Core.ownedBelt()
+    local q = Core.dojoQuest()
+    if _G.DS_BELT_OWNED then return _G.DS_BELT_OWNED end
+    if q and q.owned then return q.owned end
+    return Core.belt()
+end
+
+function Core.hasBlackBelt() return Core.ownedBelt() == "Black" end
+
+function Core.hasTether()
+    if _G.DS_TETHER then return true end
+    local d = plr:FindFirstChild("Data")
+    if d then
+        for _, k in ipairs({"DragonTether", "Tether", "HasTether"}) do
+            local v = d:FindFirstChild(k)
+            if v and (v.Value == true or v.Value == 1) then return true end
+        end
+    end
+    local name = Core.findItem("tether")
+    return name ~= nil
+end
+
+-- ───────── NPC ─────────
+function Core.npc(name)
+    local folders = {workspace:FindFirstChild("NPCs"), RS:FindFirstChild("NPCs")}
+    local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+    local best, bestD
+    for _, folder in ipairs(folders) do
+        if folder then
+            for _, m in ipairs(folder:GetChildren()) do
+                if m.Name == name then
+                    local hrp = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+                    if hrp then
+                        local d = root and (root.Position - hrp.Position).Magnitude or 0
+                        if not bestD or d < bestD then best, bestD = m, d end
+                    end
+                end
+            end
+        end
+    end
+    if not best then
+        pcall(function()
+            local mgr = require(RS:WaitForChild("NPCManager", 10))
+            local list = mgr.getNPCsByName(name)
+            local e = list and list[1]
+            best = e and e._modelState and e._modelState._instance
+        end)
+    end
+    return best
+end
+
+-- vuela hasta el NPC y devuelve el modelo (o nil si no existe)
+function Core.goNPC(name, dist, stopFn)
+    local m = Core.npc(name)
+    if not m then return nil end
+    local hrp = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+    local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+    if not (hrp and root) then return m end
+    dist = dist or 6
+    if (root.Position - hrp.Position).Magnitude > dist then
+        Core.flyTo(hrp.CFrame * CFrame.new(0, 3, dist * 0.5), 180, stopFn)
+    end
+    return m
+end
+
+-- ───────── remotos del juego ─────────
+function Core.net(name)
+    local ok, net = pcall(function()
+        return RS:WaitForChild("Modules", 10):WaitForChild("Net", 10):WaitForChild(name, 10)
+    end)
+    return ok and net or nil
+end
+
+function Core.craft(item, count)
+    local rf = Core.net("RF/Craft")
+    if not rf then return false, "sin RF/Craft" end
+    local ok, res = pcall(function() return rf:InvokeServer("Craft", item, count or 1, {}) end)
+    return ok, res
+end
+
+function Core.dojo(cmd)
+    local rf = Core.net("RF/InteractDragonQuest")
+    if not rf then return nil end
+    local ok, res = pcall(function() return rf:InvokeServer({NPC = "Dojo Trainer", Command = cmd}) end)
+    return ok and res or nil
+end
+
+function Core.wizard(cmd, extra)
+    local rf = Core.net("RF/InteractDragonQuest")
+    if not rf then return nil end
+    local args = {NPC = "Dragon Wizard", Command = cmd}
+    if type(extra) == "table" then for k, v in pairs(extra) do args[k] = v end end
+    local ok, res = pcall(function() return rf:InvokeServer(args) end)
+    return ok and res or nil
+end
+
+function Core.dragonHunter(context)
+    local rf = Core.net("RF/DragonHunter")
+    if not rf then return nil end
+    local ok, res = pcall(function() return rf:InvokeServer({Context = context}) end)
+    return ok and res or nil
+end
+
+function Core.prompt(prox)
+    if not prox then return false end
+    local ok = pcall(function() fireproximityprompt(prox, 1) end)
+    if not ok and fireproximityprompt then pcall(function() fireproximityprompt(prox) end) end
+    return ok
+end
+
+function Core.waitFor(fn, secs)
+    local t0 = os.clock()
+    while os.clock() - t0 < (secs or 5) do
+        local ok, r = pcall(fn)
+        if ok and r then return r end
+        task.wait(0.2)
+    end
+end
+
+-- ───────── barco / viaje ─────────
+Core.PORT = CFrame.new(-16204.0810546875, 9.0863618850708, 479.2259521484375)
+
+function Core.boat()
+    local boats = workspace:FindFirstChild("Boats")
+    if not boats then return nil end
+    for _, b in ipairs(boats:GetChildren()) do
+        local owner = b:FindFirstChild("Owner")
+        local hum = b:FindFirstChild("Humanoid")
+        if owner and tostring(owner.Value) == plr.Name and (not hum or hum.Value > 0) then return b end
+    end
+end
+
+function Core.noclipModel(model)
+    if not model then return end
+    for _, p in ipairs(model:GetDescendants()) do
+        if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end
+    end
+end
+
+function Core.buyBoat(kind)
+    local ok = pcall(function()
+        RS:WaitForChild("Remotes"):WaitForChild("CommF_"):InvokeServer("BuyBoat", kind or "PirateBrigade")
+    end)
+    return ok
+end
+
+function Core.sitBoat(boat)
+    boat = boat or Core.boat()
+    if not boat then return false end
+    local seat = boat:FindFirstChild("VehicleSeat") or boat:FindFirstChildWhichIsA("VehicleSeat", true)
+    local char = plr.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not (seat and hum) then return false end
+    if hum.Sit then return true end
+    Core.unhover()
+    Core.flyTo(seat.CFrame * CFrame.new(0, 2, 0), 180)
+    return Core.waitFor(function() return hum.Sit end, 8) ~= nil
+end
+
+-- compra/recupera barco y se sienta; devuelve el barco o nil
+function Core.prepareBoat(stopFn)
+    local boat = Core.boat()
+    if not boat then
+        local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+        if root and (root.Position - Core.PORT.Position).Magnitude > 12 then
+            Core.flyTo(Core.PORT, 180, stopFn)
+            return nil
+        end
+        Core.buyBoat()
+        boat = Core.waitFor(function() return Core.boat() end, 12)
+        if not boat then return nil end
+    end
+    if not Core.sitBoat(boat) then return nil end
+    return boat
+end
+
+-- mueve el asiento del barco hacia adelante (eje local Z) a "speed" studs/s
+-- hasta que shouldStop() sea true o pasen maxSecs
+function Core.sailForward(boat, speed, maxSecs, shouldStop)
+    boat = boat or Core.boat()
+    local seat = boat and boat:FindFirstChild("VehicleSeat")
+    local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+    if not (seat and hum) then return false end
+    Core.noclipModel(boat)
+    speed = speed or 220
+    local t0 = os.clock()
+    while seat.Parent and not shouldStop() do
+        if os.clock() - t0 > (maxSecs or 300) then break end
+        if hum.SeatPart ~= seat then break end
+        local dt = task.wait(0.1) or 0.1
+        seat.CFrame = seat.CFrame * CFrame.new(0, 0, speed * dt)
+        seat.AssemblyLinearVelocity = Vector3.zero
+        seat.AssemblyAngularVelocity = Vector3.zero
+    end
+    return shouldStop()
+end
+
+-- mueve el asiento del barco hacia un punto (Vector3) a "speed" studs/s
+function Core.moveBoatTo(boat, dest, speed, stopFn, tol)
+    boat = boat or Core.boat()
+    local seat = boat and boat:FindFirstChild("VehicleSeat")
+    local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+    if not (seat and hum) then return false end
+    Core.noclipModel(boat)
+    speed, tol = speed or 300, tol or 40
+    while seat.Parent and (seat.Position - dest).Magnitude > tol do
+        if stopFn and stopFn() then return false end
+        if hum.SeatPart ~= seat then return false end
+        local dt = task.wait(0.1) or 0.1
+        local dir = (dest - seat.Position)
+        if dir.Magnitude < 1 then break end
+        seat.CFrame = seat.CFrame + dir.Unit * (speed * dt)
+        seat.AssemblyLinearVelocity = Vector3.zero
+        seat.AssemblyAngularVelocity = Vector3.zero
+    end
+    return (seat.Position - dest).Magnitude <= tol
+end
+
+-- ───────── timers de raid/evento ─────────
+local function hudVisible(name)
+    local ok, gui = pcall(function() return plr.PlayerGui:WaitForChild("Main", 5) end)
+    local th = ok and gui and gui:FindFirstChild("TopHUDList")
+    local t = th and th:FindFirstChild(name)
+    return (t and t.Visible) or false
+end
+function Core.raidActive()
+    return hudVisible("PrehistoricRaidTimer") or hudVisible("RaidTimer")
+end
+function Core.prehistoricSpawned()
+    local map = workspace:FindFirstChild("Map")
+    return map and map:FindFirstChild("PrehistoricIsland") ~= nil
 end
 
 function Core.destroy()
