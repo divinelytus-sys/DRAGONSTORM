@@ -20,6 +20,31 @@ local RS      = game:GetService("ReplicatedStorage")
 local plr     = Players.LocalPlayer
 local CommF   = RS:WaitForChild("Remotes"):WaitForChild("CommF_")
 
+-- ───────── inicio: LO PRIMERO es unirse a Marines ─────────
+local function joinMarines()
+    for attempt = 1, 6 do
+        if plr.Team and plr.Team.Name == "Marines" then return true end
+        pcall(function() CommF:InvokeServer("SetTeam", "Marines") end)
+        local t0 = os.clock()
+        while os.clock() - t0 < 3 and not (plr.Team and plr.Team.Name == "Marines") do
+            task.wait(0.25)
+        end
+        if plr.Team and plr.Team.Name == "Marines" then break end
+        warn("[Main] no pude unirme a Marines (intento " .. attempt .. "/6), reintento...")
+    end
+    local ok = plr.Team and plr.Team.Name == "Marines"
+    print("[Main] equipo:", plr.Team and plr.Team.Name or "ninguno")
+    return ok
+end
+joinMarines()
+
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local char0 = plr.Character or plr.CharacterAdded:Wait()
+char0:WaitForChild("HumanoidRootPart", 15)
+plr:WaitForChild("Backpack", 15)
+task.wait(1) -- deja que carguen las herramientas antes de decidir el paso
+
 local function tool(name)
     for _, c in ipairs({plr.Backpack, plr.Character}) do
         local t = c and c:FindFirstChild(name)
