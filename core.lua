@@ -295,7 +295,8 @@ local pinned, center, centerFor = {}, nil, nil
 
 local simSet = false
 function Core.bring(target, count, range)
-    count, range = count or 5, range or 250
+	count = math.min(count or 4, 5)
+	range = math.min(range or 150, 150)
     local char = plr.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
     local enemies = workspace:FindFirstChild("Enemies")

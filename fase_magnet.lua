@@ -28,8 +28,8 @@ local CFG = {
     SPEED        = 250,
     TRAVEL_SPEED = 180,
     CLICK_DELAY  = 0.06,
-    BRING_COUNT  = 8,
-    BRING_RANGE  = 250,
+    BRING_COUNT  = 4,
+    BRING_RANGE  = 150,
 }
 
 local Players = game:GetService("Players")
@@ -115,34 +115,47 @@ local function step()
             return
         end
 
-        local alive = target and target.Parent and target:FindFirstChild("Humanoid")
-            and target.Humanoid.Health > 0 and target:FindFirstChild("HumanoidRootPart")
-            and CFG.NAMES[clean(target.Name)]
-        if not alive then
-            target = nearest(root)
-            if not target then
-                local pos = CFG.SPAWNS[spawnIdx]
-                if (root.Position - pos).Magnitude > 60 then
-                    Core.flyTo(CFrame.new(pos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.TRAVEL_SPEED,
-                        function() return not _G.MG_RUN end)
-                else
-                    spawnIdx = spawnIdx % #CFG.SPAWNS + 1
-                    task.wait(1)
-                end
+        target = nearest(root)
+        if not target then
+            Core.unhover()
+            local pos = CFG.SPAWNS[spawnIdx]
+            if (root.Position - pos).Magnitude > 60 then
+                Core.flyTo(CFrame.new(pos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.TRAVEL_SPEED,
+                    function() return not _G.MG_RUN or nearest(root) ~= nil end)
+            else
+                spawnIdx = spawnIdx % #CFG.SPAWNS + 1
+                task.wait(0.5)
             end
             return
         end
 
-        local tr = target.HumanoidRootPart
-        if (root.Position - tr.Position).Magnitude > 60 then
-            Core.flyTo(tr.CFrame * CFrame.new(0, CFG.HEIGHT, 0), CFG.SPEED, function() return not _G.MG_RUN end)
-            return
-        end
+        repeat
+            char = plr.Character
+            hum  = char and char:FindFirstChildOfClass("Humanoid")
+            root = char and char:FindFirstChild("HumanoidRootPart")
+            if not (hum and root) or hum.Health <= 0 or not _G.MG_RUN then break end
+            if not ensureTool(char, hum) then break end
+            local th = target and target.Parent and target:FindFirstChild("Humanoid")
+            local tr = target and target.Parent and target:FindFirstChild("HumanoidRootPart")
+            if not (th and tr and th.Health > 0) then break end
 
-        Core.bring(target, CFG.BRING_COUNT, CFG.BRING_RANGE)
-        Core.hover(tr, CFG.HEIGHT)
-        Core.buso()
-        attacking = true
+            if (root.Position - tr.Position).Magnitude > 55 then
+                attacking = false
+                Core.unhover()
+                Core.flyTo(tr.CFrame * CFrame.new(0, CFG.HEIGHT, 0), CFG.SPEED,
+                    function() return not _G.MG_RUN or not (target.Parent and th.Health > 0) end)
+            else
+                Core.bring(target, CFG.BRING_COUNT, CFG.BRING_RANGE)
+                Core.hover(tr, CFG.HEIGHT)
+                Core.buso()
+                attacking = true
+            end
+            task.wait(0.08)
+        until not _G.MG_RUN or not (target and target.Parent and target:FindFirstChild("Humanoid") and target.Humanoid.Health > 0)
+
+        attacking = false
+        Core.unhover()
+        target = nil
         return
     end
 

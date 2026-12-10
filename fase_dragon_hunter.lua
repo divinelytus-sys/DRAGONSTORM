@@ -23,8 +23,8 @@ local CFG = {
     SPEED        = 250,
     TRAVEL_SPEED = 180,
     CLICK_DELAY  = 0.06,
-    BRING_COUNT  = 8,
-    BRING_RANGE  = 260,
+    BRING_COUNT  = 4,
+    BRING_RANGE  = 150,
     REFRESH      = 15, -- seg entre revisiones del NPC
 }
 

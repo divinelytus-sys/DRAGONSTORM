@@ -22,10 +22,10 @@ local CFG = {
     TRAVEL_SPEED = 180,
     CLICK_DELAY = 0.06,
     BRING       = true,
-    BRING_COUNT = 5,
-    BRING_RANGE = 250,
-    CHOC_COUNT  = 60,
-    CHOC_RANGE  = 1500,
+    BRING_COUNT = 4,
+    BRING_RANGE = 150,
+    CHOC_COUNT  = 4,
+    CHOC_RANGE  = 150,
     POLL        = 3,
     NO_RENDER   = false,
     SEA_SPOT    = Vector3.new(-32975.9921875, 0, 25963.7109375), -- Rough Sea
@@ -186,6 +186,12 @@ end
 local target
 local attacking = false
 
+local function isAlive(e)
+    local h = e and e.Parent and e:FindFirstChild("Humanoid")
+    local r = e and e.Parent and e:FindFirstChild("HumanoidRootPart")
+    return h and r and h.Health > 0
+end
+
 local function farmStep()
     attacking = false
     local char = plr.Character
@@ -199,39 +205,52 @@ local function farmStep()
         return
     end
 
-    local alive = target and target.Parent and target:FindFirstChild("Humanoid")
-        and target.Humanoid.Health > 0 and target:FindFirstChild("HumanoidRootPart")
-    if not alive then
-        target = nearest(root)
-        if not target then
-            Core.unhover()
-            local pos = spawnList[spawnIdx] or spawnPos
-            if pos then
-                if (root.Position - pos).Magnitude > 80 then
-                    Core.flyTo(CFrame.new(pos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.TRAVEL_SPEED,
-                        function() return not _G.DJ_RUN end)
-                elseif #spawnList > 1 then
-                    spawnIdx = spawnIdx % #spawnList + 1
-                    task.wait(0.5)
-                end
+    target = nearest(root)
+    if not target then
+        Core.unhover()
+        local pos = spawnList[spawnIdx] or spawnPos
+        if pos then
+            if (root.Position - pos).Magnitude > 80 then
+                Core.flyTo(CFrame.new(pos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.TRAVEL_SPEED,
+                    function() return not _G.DJ_RUN or nearest(root) ~= nil end)
+            elseif #spawnList > 1 then
+                spawnIdx = spawnIdx % #spawnList + 1
+                task.wait(0.4)
             end
         end
         return
     end
 
-    local tr = target.HumanoidRootPart
-    if (root.Position - tr.Position).Magnitude > 60 then
-        Core.flyTo(tr.CFrame * CFrame.new(0, CFG.HEIGHT, 0), CFG.SPEED, function() return not _G.DJ_RUN end)
-        return
-    end
+    repeat
+        char = plr.Character
+        hum  = char and char:FindFirstChildOfClass("Humanoid")
+        root = getRoot()
+        if not (hum and root) or hum.Health <= 0 or not _G.DJ_RUN or mode ~= "farm" then break end
+        if not char:FindFirstChild(CFG.TOOL) then break end
+        if not isAlive(target) then break end
 
-    if CFG.BRING then
-        local choc = Core.CHOCOLATE[wantedMob or ""] == true
-        Core.bring(target, choc and CFG.CHOC_COUNT or CFG.BRING_COUNT, choc and CFG.CHOC_RANGE or CFG.BRING_RANGE)
-    end
-    Core.hover(tr, CFG.HEIGHT)
-    Core.buso()
-    attacking = true
+        local tr = target:FindFirstChild("HumanoidRootPart")
+        if not tr then break end
+
+        if (root.Position - tr.Position).Magnitude > 55 then
+            attacking = false
+            Core.unhover()
+            Core.flyTo(tr.CFrame * CFrame.new(0, CFG.HEIGHT, 0), CFG.SPEED,
+                function() return not _G.DJ_RUN or mode ~= "farm" or not isAlive(target) end)
+        else
+            if CFG.BRING then
+                Core.bring(target, CFG.BRING_COUNT, CFG.BRING_RANGE)
+            end
+            Core.hover(tr, CFG.HEIGHT)
+            Core.buso()
+            attacking = true
+        end
+        task.wait(0.08)
+    until not _G.DJ_RUN or mode ~= "farm" or not isAlive(target)
+
+    attacking = false
+    Core.unhover()
+    target = nil
 end
 
 -- ───────── mar (Yellow / Red / Green) ─────────

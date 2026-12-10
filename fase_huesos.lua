@@ -17,10 +17,10 @@ local CFG = {
     SPEED         = 250,    -- velocidad al farmear (ir hacia los mobs)
     TRAVEL_SPEED  = 180,    -- velocidad al viajar entre islas
     BRING         = true,   -- junta los mobs del mismo tipo bajo ti (false = apagado)
-    BRING_COUNT = 5,      -- cuántos mobs junta
-    BRING_RANGE   = 250,
-    CHOC_COUNT    = 60,     -- en Isla de Chocolate: junta todos los mobs de la isla
-    CHOC_RANGE    = 1500,
+    BRING_COUNT = 4,      -- cuántos mobs junta
+    BRING_RANGE   = 150,
+    CHOC_COUNT    = 4,     -- en Isla de Chocolate: junta mobs cercanos
+    CHOC_RANGE    = 150,
     NO_RENDER     = false,  -- true = pantalla negra (menos lag/batería)
     BONES_PER_TRY = 50,     -- huesos por intercambio
     MAX_TRIES     = 10,     -- intentos por ventana (el juego da 10 cada 2h)
@@ -238,62 +238,70 @@ local function step()
         return
     end
 
-    -- elegir enemigo
-    local alive = target and target.Parent and target:FindFirstChild("Humanoid")
-        and target.Humanoid.Health > 0 and target:FindFirstChild("HumanoidRootPart")
-        and ((mode == "choc" and _G.DS_CORE.isChocMob(target.Name))
-            or (mode == "castle" and SPAWNS[target.Name]))
-    if not alive then
-        target = nearest(root, cMob)
-        if not target then
-            if mode == "choc" then
-                local list = (cSpawns and #cSpawns > 0 and cSpawns) or (cPos and {cPos} or {})
-                local pos = list[chocIdx] or cPos
-                if pos and (root.Position - pos).Magnitude > 80 then
-                    goTo(root, pos, CFG.TRAVEL_SPEED)
-                elseif #list > 1 then
-                    chocIdx = chocIdx % #list + 1
-                    task.wait(0.5)
-                else
-                    task.wait(1)
-                end
+    target = nearest(root, cMob)
+    if not target then
+        if _G.DS_CORE then _G.DS_CORE.unhover() end
+        if mode == "choc" then
+            local list = (cSpawns and #cSpawns > 0 and cSpawns) or (cPos and {cPos} or {})
+            local pos = list[chocIdx] or cPos
+            if pos and (root.Position - pos).Magnitude > 80 then
+                goTo(root, pos, CFG.TRAVEL_SPEED)
+            elseif #list > 1 then
+                chocIdx = chocIdx % #list + 1
+                task.wait(0.5)
             else
-                -- no hay mobs cargados: ir a la siguiente zona del castillo
-                local pos = SPAWNS[ORDER[zone]]
-                if (root.Position - pos).Magnitude > 40 then
-                    goTo(root, pos)
-                else
-                    zone = zone % #ORDER + 1
-                    task.wait(1)
-                end
+                task.wait(1)
+            end
+        else
+            -- no hay mobs cargados: ir a la siguiente zona del castillo
+            local pos = SPAWNS[ORDER[zone]]
+            if (root.Position - pos).Magnitude > 40 then
+                goTo(root, pos)
+            else
+                zone = zone % #ORDER + 1
+                task.wait(1)
             end
         end
         return
     end
 
-    local tr = target.HumanoidRootPart
-    if (root.Position - tr.Position).Magnitude > 60 then
-        goTo(root, tr.Position)
-        return
-    end
+    repeat
+        char = plr.Character
+        hum  = char and char:FindFirstChildOfClass("Humanoid")
+        root = char and char:FindFirstChild("HumanoidRootPart")
+        if not (hum and root) or hum.Health <= 0 or not _G.HU_RUN then break end
+        if not ensureStyle(char, hum) then break end
+        local th = target and target.Parent and target:FindFirstChild("Humanoid")
+        local tr = target and target.Parent and target:FindFirstChild("HumanoidRootPart")
+        if not (th and tr and th.Health > 0) then break end
 
-    if CFG.BRING then
-        if _G.DS_CORE then _G.DS_CORE.bring(target, mode == "choc" and CFG.CHOC_COUNT or CFG.BRING_COUNT, mode == "choc" and CFG.CHOC_RANGE or CFG.BRING_RANGE)
-        else bring(target, tr) end
-    end
+        if (root.Position - tr.Position).Magnitude > 55 then
+            attacking = false
+            if _G.DS_CORE then _G.DS_CORE.unhover() end
+            goTo(root, tr.Position)
+        else
+            if CFG.BRING then
+                if _G.DS_CORE then _G.DS_CORE.bring(target, CFG.BRING_COUNT, CFG.BRING_RANGE)
+                else bring(target, tr) end
+            end
+            if _G.DS_CORE then
+                _G.DS_CORE.hover(tr, CFG.HEIGHT)
+                _G.DS_CORE.buso()
+            else
+                root.CFrame = CFrame.lookAt(tr.Position + Vector3.new(0, CFG.HEIGHT, 0), tr.Position)
+                root.AssemblyLinearVelocity = Vector3.zero
+            end
+            attacking = true
+            if CFG.USE_SKILLS then
+                for _, k in ipairs(CFG.SKILLS) do press(k) end
+            end
+        end
+        task.wait(0.08)
+    until not _G.HU_RUN or not (target and target.Parent and target:FindFirstChild("Humanoid") and target.Humanoid.Health > 0)
 
-    if _G.DS_CORE then
-        _G.DS_CORE.hover(tr, CFG.HEIGHT)
-    else
-        root.CFrame = CFrame.lookAt(tr.Position + Vector3.new(0, CFG.HEIGHT, 0), tr.Position)
-        root.AssemblyLinearVelocity = Vector3.zero
-    end
-
-    if _G.DS_CORE then _G.DS_CORE.buso() end
-    attacking = true
-    if CFG.USE_SKILLS then
-        for _, k in ipairs(CFG.SKILLS) do press(k) end
-    end
+    attacking = false
+    if _G.DS_CORE then _G.DS_CORE.unhover() end
+    target = nil
 end
 
 -- golpes rápidos, aparte del loop principal

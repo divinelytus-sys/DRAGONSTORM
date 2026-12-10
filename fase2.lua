@@ -18,8 +18,8 @@ local CFG = {
     NO_RENDER = false,  -- true = pantalla negra (menos lag/batería)
     HYDRA     = true,   -- en el Third Sea farmea Hydra Island (Dragon Crew) para sacar Dragon Scales
     CHOCOLATE = false,  -- true = Isla de Chocolate en vez de Hydra
-    PULL_COUNT    = 50,  -- cuántos mobs se traen al ancla a la vez
-    PULL_RANGE    = 900, -- radio desde el ancla del que se traen mobs
+    PULL_COUNT    = 4,   -- cuántos mobs cercanos se juntan a la vez
+    PULL_RANGE    = 150, -- radio máximo para juntar mobs
     RELOCATE_AFTER = 10, -- seg sin mobs cerca antes de moverse a otro punto
     PLAN_EVERY    = 8,   -- seg entre recalcular la misión/objetivo
 }
@@ -110,6 +110,12 @@ local function nearestEnemy(root)
     return best
 end
 
+local function isAlive(e)
+    local h = e and e.Parent and e:FindFirstChild("Humanoid")
+    local r = e and e.Parent and e:FindFirstChild("HumanoidRootPart")
+    return h and r and h.Health > 0
+end
+
 local function step()
     attacking = false
     local char = plr.Character
@@ -135,54 +141,59 @@ local function step()
     local C = _G.DS_CORE
     if not C then return end
 
-    -- recalcular misión/objetivo cuando no hay enemigo fijado o cada cierto tiempo
-    if not planSpawns or (not target and os.clock() - lastPlan > CFG.PLAN_EVERY) then
+    if not planSpawns or os.clock() - lastPlan > CFG.PLAN_EVERY then
         lastPlan = os.clock()
         buildPlan()
     end
 
-    -- mantener el mismo enemigo hasta que muera
-    local alive = target and target.Parent
-        and target:FindFirstChild("Humanoid") and target.Humanoid.Health > 0
-        and target:FindFirstChild("HumanoidRootPart")
-        and (not planFilter or planFilter(target))
-
-    if not alive then
-        target = nearestEnemy(root)
-        if not target then
-            C.unhover()
-            local pos = planSpawns and planSpawns[spawnIdx]
-            if pos then
-                if (root.Position - pos).Magnitude > 80 then
-                    C.flyTo(CFrame.new(pos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.TRAVEL_SPEED,
-                        function() return not _G.DS_RUN end)
-                else
-                    spawnIdx = spawnIdx % #planSpawns + 1
-                    task.wait(0.5)
-                end
-            end
-            return
-        end
-    end
-
-    local tr = target:FindFirstChild("HumanoidRootPart")
-    if not tr then target = nil return end
-
-    if (root.Position - tr.Position).Magnitude > 60 then
+    target = nearestEnemy(root)
+    if not target then
         C.unhover()
-        C.flyTo(tr.CFrame * CFrame.new(0, CFG.HEIGHT, 0), CFG.SPEED,
-            function() return not _G.DS_RUN end)
+        local pos = planSpawns and planSpawns[spawnIdx]
+        if pos then
+            if (root.Position - pos).Magnitude > 80 then
+                C.flyTo(CFrame.new(pos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.TRAVEL_SPEED,
+                    function() return not _G.DS_RUN or nearestEnemy(root) ~= nil end)
+            else
+                spawnIdx = spawnIdx % #planSpawns + 1
+                task.wait(0.4)
+            end
+        end
         return
     end
 
-    -- junta mobs del mismo tipo (o toda la isla de Chocolate) y ataca hasta que mueran
-    C.bring(target, CFG.PULL_COUNT, CFG.PULL_RANGE)
-    C.hover(tr, CFG.HEIGHT)
-    C.buso()
-    attacking = true
-    if CFG.USE_SKILLS then
-        for _, k in ipairs(CFG.SKILLS) do press(k) end
-    end
+    -- esperar hasta que este enemigo muera antes de pasar a otro
+    repeat
+        char = plr.Character
+        hum  = char and char:FindFirstChildOfClass("Humanoid")
+        root = char and char:FindFirstChild("HumanoidRootPart")
+        if not (hum and root) or hum.Health <= 0 or not _G.DS_RUN then break end
+        if not char:FindFirstChild(CFG.TOOL) then break end
+        if not isAlive(target) then break end
+
+        local tr = target:FindFirstChild("HumanoidRootPart")
+        if not tr then break end
+
+        if (root.Position - tr.Position).Magnitude > 55 then
+            attacking = false
+            C.unhover()
+            C.flyTo(tr.CFrame * CFrame.new(0, CFG.HEIGHT, 0), CFG.SPEED,
+                function() return not _G.DS_RUN or not isAlive(target) end)
+        else
+            C.bring(target, CFG.PULL_COUNT, CFG.PULL_RANGE)
+            C.hover(tr, CFG.HEIGHT)
+            C.buso()
+            attacking = true
+            if CFG.USE_SKILLS then
+                for _, k in ipairs(CFG.SKILLS) do press(k) end
+            end
+        end
+        task.wait(0.08)
+    until not _G.DS_RUN or not isAlive(target)
+
+    attacking = false
+    C.unhover()
+    target = nil
 end
 
 -- golpes rápidos, aparte del loop principal

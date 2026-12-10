@@ -26,8 +26,8 @@ local CFG = {
     CLICK_DELAY  = 0.06,
     SAIL_SPEED   = 240,
     SAIL_MAX     = 300,
-    BRING_COUNT  = 8,
-    BRING_RANGE  = 300,
+    BRING_COUNT  = 4,
+    BRING_RANGE  = 150,
 }
 
 local Players = game:GetService("Players")
