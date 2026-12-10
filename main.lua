@@ -59,7 +59,7 @@ local function state()
     local talon = tool(CFG.TALON)
     if talon then
         if mastery(talon) < CFG.GOAL_TALON then return "fase2" end
-        return "talon_completo"
+        return "fase3"
     end
 
     local breath = tool(CFG.BREATH)
@@ -74,6 +74,7 @@ local function stopAll()
     _G.DS_RUN = false
     _G.FE_RUN = false
     _G.HU_RUN = false
+    _G.DJ_RUN = false
     task.wait(0.15)
 end
 
@@ -95,7 +96,6 @@ end
 
 local MESSAGES = {
     sin_breath     = "No tienes Dragon Breath. Compralo con Sabi (Kingdom of Rose).",
-    talon_completo = "Dragon Talon al 500. Siguiente: cinturones del Dojo (aún sin módulo).",
     listo          = "Ya tienes Dragonstorm.",
 }
 
