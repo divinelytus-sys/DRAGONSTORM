@@ -25,6 +25,10 @@ local CFG = {
     EGGS          = 2,
     BONES         = 10,
     CHECK_EVERY   = 0.5,
+    QUEST_GRACE   = 20,              -- seg que se recuerda la última quest si la lectura falla
+    NOQUEST_CONFIRM = 3,             -- lecturas seguidas sin quest antes de liberar Embers/Magnet
+    SWITCH_CONFIRM = 3,              -- lecturas seguidas iguales antes de cambiar de módulo
+    RESPAWN_HOLD  = 3,               -- seg de espera tras reaparecer (la mochila tarda en cargar)
     MODULE_GRACE  = 6,               -- seg antes de considerar que un módulo se atascó
 }
 
@@ -172,7 +176,18 @@ local function moduleRunning(name)
 end
 
 -- ───────── estado ─────────
-local noQuest = 0
+local noQuest, failN = 0, 0
+local lastQuest, lastQuestAt = nil, 0
+local lastSpawn = os.clock()
+plr.CharacterAdded:Connect(function() lastSpawn = os.clock() end)
+
+-- muerto / respawneando / mochila sin cargar: no decidir nada (la mochila vacía parece "sin Breath/Talon")
+local function playerReady()
+    local ch  = plr.Character
+    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+    if not (hum and hum.Health > 0 and plr:FindFirstChild("Backpack")) then return false end
+    return os.clock() - lastSpawn > CFG.RESPAWN_HOLD
+end
 
 local function hasDragonstorm()
     if hasTool("Dragonstorm") or hasTool("Dragon Storm") then return true end
@@ -244,19 +259,32 @@ local function state()
         return "fase_scales", ("Farmando Dragon Scales en Hydra: %d/%d..."):format(scales(), CFG.SCALES)
     end
 
-    -- 7) Dojo
-    local q         = C.dojoQuest()
+    -- 7) Dojo  (PRIORIDAD ABSOLUTA sobre Embers / Magnet)
+    local q = C.dojoQuest()
+    -- anti-parpadeo: si la lectura falla un instante, usa la última quest conocida
+    if q and q.target then
+        lastQuest, lastQuestAt = q, os.clock()
+    elseif lastQuest and (os.clock() - lastQuestAt) < CFG.QUEST_GRACE
+        and (lastQuest.progress or 0) < (lastQuest.goal or 0) then
+        q = lastQuest
+    else
+        lastQuest = nil
+    end
+
     local owned     = C.ownedBelt()
     local ownedRank = C.beltRank(owned)
     local target    = q and q.target
     local progress  = q and q.progress or 0
     local goal      = q and q.goal or 0
 
+    if q and q.failed then failN = failN + 1 else failN = 0 end
+    if target then noQuest = 0 elseif not (q and q.failed) then noQuest = noQuest + 1 end
+
     if target and goal > 0 and progress >= goal then
         return "claim", ("Quest %s completa. Reclamando cinturón..."):format(target)
     end
 
-    -- 7a) las quests farmeables del Dojo tienen prioridad (White/Yellow/Green/Purple/Red)
+    -- 7a) quests farmeables del Dojo (White/Yellow/Green/Purple/Red)
     if target == "White" or target == "Yellow" or target == "Green"
         or target == "Purple" or target == "Red" then
         return "fase3", ("Haciendo quests del Dojo: cinturón %s (%s/%s)..."):format(
@@ -267,15 +295,40 @@ local function state()
     if target == "Black" then
         _G.DS_PH_KEEP  = true
         _G.DS_PH_EGGS  = 0
-        _G.DS_PH_BONES = bones() + 3 -- la quest pide 3 huesos NUEVOS
+        _G.DS_BLACK_BASE = _G.DS_BLACK_BASE or bones() -- se fija UNA vez (antes la meta subía con cada hueso)
+        _G.DS_PH_BONES = _G.DS_BLACK_BASE + 3          -- la quest pide 3 huesos NUEVOS
         return "fase_prehistoric",
             ("Prueba Black: completa el evento Prehistoric y recoge 3 huesos nuevos (tienes %d)..."):format(bones())
     end
 
-    -- si no hay quest y no sabemos el cinturón, dejamos intentar materiales
-    if not target and ownedRank == 0 then ownedRank = 2 end
+    -- 7c) quests manuales del Dojo (también van ANTES de Embers/Magnet)
+    if target == "Orange" then
+        return "manual_belt",
+            "Dojo Belt Orange (Diplomacy): haz un intercambio con otro jugador (pareja.lua/ayudante.lua o a mano). main lo reclama solo al completarse."
+    elseif target == "Blue" then
+        return "manual_belt",
+            "Dojo Belt Blue (Saikeirei): suelta una fruta y recógela con otro jugador (pareja.lua/ayudante.lua). main lo reclama solo al completarse."
+    elseif target then
+        return "fase3", ("Haciendo quests del Dojo: cinturón %s (%s/%s)..."):format(
+            target, tostring(progress), tostring(goal))
+    end
 
-    -- 8-9) Blaze Embers + Volcanic Magnet (se puede con Yellow en adelante).
+    -- la lectura del Dojo falló (no es lo mismo que "sin quest"): reintentar antes de soltarlo
+    if q and q.failed and failN < 10 then
+        return "dojo_check", "No pude leer el Dojo, reintentando..."
+    end
+
+    -- sin quest: confirmar varias lecturas seguidas antes de soltar el Dojo
+    if not owned and noQuest < CFG.NOQUEST_CONFIRM then
+        return "dojo_check", "Revisando si el Dojo Trainer tiene quests..."
+    end
+    if noQuest < CFG.NOQUEST_CONFIRM then
+        return "dojo_check", "Confirmando que el Dojo no tiene quests disponibles..."
+    end
+
+    if ownedRank == 0 then ownedRank = 2 end
+
+    -- 8-9) Blaze Embers + Volcanic Magnet (solo si el Dojo NO tiene quest disponible)
     local magnet    = C.findItem("Volcanic Magnet")
     local emberNeed = magnet and CFG.EMBERS_CRAFT or (CFG.EMBERS_CRAFT + CFG.EMBERS_MAGNET)
     if ownedRank >= 2 and embers() < emberNeed then
@@ -288,27 +341,6 @@ local function state()
             ("Crafteando Volcanic Magnet (Scrap %d/10, Embers %d/15)..."):format(scrap(), embers())
     end
 
-    -- 7c) quests manuales del Dojo
-    if target == "Orange" then
-        return "manual_belt",
-            "Dojo Belt Orange (Diplomacy): haz un intercambio con otro jugador (pareja.lua/ayudante.lua o a mano). main lo reclama solo al completarse."
-    elseif target == "Blue" then
-        return "manual_belt",
-            "Dojo Belt Blue (Saikeirei): suelta una fruta y recógela con otro jugador (pareja.lua/ayudante.lua). main lo reclama solo al completarse."
-    elseif target then
-        return "fase3", ("Haciendo quests del Dojo: cinturón %s (%s/%s)..."):format(
-            target, tostring(progress), tostring(goal))
-    end
-
-    -- sin quest: Dojo terminado, en cooldown, o no se pudo leer
-    if not target and not owned then
-        noQuest = noQuest + 1
-        if noQuest < 3 then
-            return "dojo_check", "Revisando si el Dojo Trainer tiene quests..."
-        end
-    else
-        noQuest = 0
-    end
     if owned and owned ~= "Black" then
         return "dojo_wait",
             ("Dojo en cooldown (12h). Cinturón actual: %s. Vuelve a ejecutar main cuando haya quests nuevas."):format(owned)
@@ -435,9 +467,30 @@ task.spawn(function()
     local lastMsg, claimTries = nil, 0
     local stoppedAt = nil
 
+    local pending, pendingN = nil, 0
+
     while _G.DS_MAIN do
+        if not playerReady() then
+            task.wait(0.5)
+            continue
+        end
+
         local s, msg = state()
         local sleepFor = CFG.CHECK_EVERY
+
+        -- antirrebote: un cambio de paso solo cuenta si se repite varias lecturas seguidas.
+        -- Si el módulo activo ya se detuvo solo, se cambia sin esperar.
+        if active ~= nil and s ~= active then
+            local stalled = FLAGS[active] ~= nil and not moduleRunning(active)
+            if not stalled then
+                if s == pending then pendingN = pendingN + 1 else pending, pendingN = s, 1 end
+                if pendingN < CFG.SWITCH_CONFIRM then
+                    task.wait(CFG.CHECK_EVERY)
+                    continue
+                end
+            end
+        end
+        pending, pendingN = nil, 0
         publishState(s, msg)
 
         if s ~= active then
@@ -476,6 +529,8 @@ task.spawn(function()
             local ok = C and C.claimDojo and C.claimDojo()
             claimTries = claimTries + 1
             if ok then
+                lastQuest, noQuest, failN = nil, 0, 0
+                _G.DS_BLACK_BASE = nil
                 _G.DS_DOJO_BLOCKED = nil
                 _G.DS_BLACK_QUEST = nil
                 _G.DS_PH_KEEP = nil
@@ -490,6 +545,7 @@ task.spawn(function()
         elseif s == "manual_belt" then
             local C = _G.DS_CORE
             if C and C.claimDojo and C.claimDojo() then
+                lastQuest, noQuest, failN = nil, 0, 0
                 _G.DS_DOJO_BLOCKED = nil
                 print("[Main] quest manual completada. Reclamando cinturón...")
                 active = nil

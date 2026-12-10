@@ -576,6 +576,7 @@ task.spawn(function()
 end)
 
 local invCache, invT = {}, -10
+local rsCache, rsT = nil, -100   -- última lectura buena de ItemReplicationService
 
 local function scanInventory()
     local out = {}
@@ -592,7 +593,7 @@ local function scanInventory()
                 end
             end
         end)
-        if ok and next(out) then return out end
+        if ok and next(out) then return out, "rs" end
     end
     local ok, inv = pcall(function()
         return RS:WaitForChild("Remotes"):WaitForChild("CommF_"):InvokeServer("getInventory")
@@ -605,13 +606,23 @@ local function scanInventory()
             end
         end
     end
-    return out
+    return out, "remote"
 end
 
 function Core.inventory()
     if os.clock() - invT > 1 then
         invT = os.clock()
-        invCache = scanInventory()
+        local inv, src = scanInventory()
+        if src == "rs" then
+            rsCache, rsT = inv, os.clock()
+            invCache = inv
+        elseif rsCache and os.clock() - rsT < 30 then
+            -- ItemRS falló un instante y el respaldo remoto NO trae materiales
+            -- (Blaze Ember, Scrap Metal...): conserva la última lectura buena
+            -- en vez de que todo cuente 0 y main cambie de paso.
+        elseif next(inv) or not next(invCache) then
+            invCache = inv
+        end
     end
     return invCache or {}
 end
@@ -704,13 +715,23 @@ end
 
 -- Consulta la quest actual del Dojo (cache 2 s).
 -- Devuelve nil si no se pudo, o { target=, progress=, goal=, owned= }
-local questCacheT, questCacheV = -10, nil
+local questCacheT, questCacheV, questGoodT = -10, nil, -100
 function Core.dojoQuest(force)
     if not force and questCacheV and os.clock() - questCacheT < 2 then return questCacheV end
     local res = Core.dojo("RequestQuest")
+    if res == nil then
+        -- el remoto falló o no respondió: NO es lo mismo que "sin quest".
+        -- Conserva la última quest válida (30 s) y reintenta en ~1 s.
+        questCacheT = os.clock() - 1
+        if questCacheV and questCacheV.target and os.clock() - questGoodT < 30 then
+            return questCacheV
+        end
+        return { target = nil, owned = _G.DS_BELT_OWNED, failed = true }
+    end
     questCacheT = os.clock()
     local q = type(res) == "table" and res.Quest or nil
     if q then
+        questGoodT = os.clock()
         local target = tostring(q.BeltName)
         questCacheV = {
             target   = target,
