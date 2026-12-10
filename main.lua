@@ -517,8 +517,34 @@ char0:WaitForChild("HumanoidRootPart", 15)
 plr:WaitForChild("Backpack", 15)
 task.wait(1)
 
-if not (_G.DS_CORE and _G.DS_CORE.chocolateSpawns and _G.DS_CORE.inventory) then
+-- funciones que este main necesita del core: si falta alguna, el core en memoria es viejo
+local CORE_NEEDS = {"chocolateSpawns", "inventory", "dojoQuest", "goTrainer", "nearTrainer",
+    "dojoReset", "dojoForget", "dump", "claimDojo"}
+local function coreOk()
+    local C = _G.DS_CORE
+    if not C then return false end
+    for _, f in ipairs(CORE_NEEDS) do
+        if type(C[f]) ~= "function" then return false, f end
+    end
+    return true
+end
+
+if not coreOk() then
+    if _G.DS_CORE then
+        pcall(function() if _G.DS_CORE.disable then _G.DS_CORE.disable(true) end end)
+        _G.DS_CORE = nil
+        print("[Main] core en memoria desactualizado, recargando...")
+    end
     if not run("core") then
+        _G.DS_MAIN = false
+        return
+    end
+end
+do
+    local ok, missing = coreOk()
+    if not ok then
+        warn("[Main] core.lua de GitHub está DESACTUALIZADO (falta Core." .. tostring(missing) .. ").")
+        warn("[Main] Sube el core.lua nuevo al repo (rama main) y vuelve a ejecutar main.lua.")
         _G.DS_MAIN = false
         return
     end
