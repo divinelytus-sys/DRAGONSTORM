@@ -157,7 +157,10 @@ end
 -- Igual que Banana: avisa al server con RegisterAttack y manda los enemigos
 -- dentro de REACH con RegisterHit. Así el golpe ignora la hitbox normal.
 -- Si los remotes no cargan, usa el controlador viejo como respaldo.
-Core.REACH = 60
+Core.REACH = 55
+Core.ATTACK_SPEED = 1.5 -- velocidad de golpes: 1 = normal, 1.5 = 50% más rápido (más alto = más riesgo de kick)
+Core.BASE_DELAY = 0.3   -- seg entre golpes a velocidad 1
+local lastHit = 0
 local net = {}
 task.spawn(function()
     pcall(function()
@@ -215,8 +218,10 @@ function Core.punch()
     if net.attack and net.hit then
         local stun = char:FindFirstChild("Stun")
         if stun and stun.Value ~= 0 then return true end
+        if os.clock() - lastHit < Core.BASE_DELAY / Core.ATTACK_SPEED then return true end
         local list = collectHits(root)
         if not list then return true end
+        lastHit = os.clock()
         local ok = pcall(function()
             net.attack:FireServer(0)
             local first = table.remove(list, 1)
@@ -256,6 +261,9 @@ local function noCollide(mob)
 end
 Core.noCollide = noCollide
 
+-- mobs fijados: posición fija bajo el objetivo, sin moverse
+local pinned, center, centerFor = {}, nil, nil
+
 local simSet = false
 function Core.bring(target, count, range)
     count, range = count or 5, range or 250
@@ -272,6 +280,10 @@ function Core.bring(target, count, range)
     end
 
     noCollide(target)
+    if centerFor ~= target then
+        centerFor, center, pinned = target, tr.CFrame, {}
+    end
+    pinned[target] = Vector3.zero
     local n = 0
     for _, e in ipairs(enemies:GetChildren()) do
         if n >= count then break end
@@ -286,12 +298,29 @@ function Core.bring(target, count, range)
                     -- si en 2.5 seg no le bajó la vida, lo deja en paz
                     if h.Health >= b.hp then ignored[e] = true else b.t, b.hp = os.clock(), h.Health end
                 end
-                r.CFrame = tr.CFrame * CFrame.new(math.random(0, 2), math.random(0, 2), math.random(0, 2))
+                if not pinned[e] then
+                    pinned[e] = Vector3.new(math.random(-20, 20) / 10, math.random(0, 10) / 10, math.random(-20, 20) / 10)
+                end
                 n = n + 1
             end
         end
     end
 end
+
+conns.pin = RunSvc.Heartbeat:Connect(function()
+    if not holding or not center then return end
+    for e, off in pairs(pinned) do
+        local h, r = e.Parent and e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
+        if h and r and h.Health > 0 then
+            r.CFrame = center * CFrame.new(off)
+            r.AssemblyLinearVelocity = Vector3.zero
+            r.AssemblyAngularVelocity = Vector3.zero
+            if h.WalkSpeed ~= 0 then h.WalkSpeed = 0 end
+        else
+            pinned[e] = nil
+        end
+    end
+end)
 
 -- Buso Haki: revisa que esté activo y lo reactiva si lo apagan.
 -- El remote "Buso" alterna, así que solo se llama cuando de verdad está apagado
