@@ -529,4 +529,3 @@ task.spawn(function()
             bones = st.bones or 0, scrap = st.scrap or 0, belt = st.belt or "NO", tether = st.tether or false }
     end
     print("[Main] detenido.")
-end)
