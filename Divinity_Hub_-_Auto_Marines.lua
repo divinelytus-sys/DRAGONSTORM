@@ -12,6 +12,49 @@ local Stats = game:GetService("Stats")
 local plr = Players.LocalPlayer
 
 -- ==========================================
+-- RAW BASE (mismo repo que usa main.lua)
+-- ==========================================
+local BASE = "https://raw.githubusercontent.com/divinelytus-sys/DRAGONSTORM/refs/heads/main/"
+local MAIN_URL = BASE .. "main.lua"
+
+-- Mapa de módulos: el Hub sabe "cuál es cuál" para mostrar el paso actual.
+-- Las claves son exactamente los estados que devuelve main.lua.
+local PHASES = {
+	core_missing       = { pct = 0,   label = "Cargando core" },
+	need_level700      = { pct = 3,   label = "Necesitas nivel 700" },
+	travel2            = { pct = 4,   label = "Viajando al Second Sea" },
+	comprar_breath     = { pct = 5,   label = "Dragon Breath (Sabi)" },
+	fase1              = { pct = 8,   label = "Maestría Dragon Breath 400" },
+	need_level1500     = { pct = 12,  label = "Necesitas nivel 1500" },
+	travel3            = { pct = 13,  label = "Viajando al Third Sea" },
+	fase_huesos        = { pct = 16,  label = "Bones / Fire Essence" },
+	comprar_talon      = { pct = 20,  label = "Dragon Talon (Uzoth)" },
+	fase2              = { pct = 24,  label = "Maestría Dragon Talon 500" },
+	fase_scales        = { pct = 28,  label = "Dragon Scales" },
+	fase3              = { pct = 35,  label = "Dojo belts" },
+	claim              = { pct = 36,  label = "Reclamando cinturón" },
+	manual_belt        = { pct = 38,  label = "Cinturón manual (Orange/Blue)" },
+	dojo_check         = { pct = 40,  label = "Revisando Dojo" },
+	dojo_wait          = { pct = 40,  label = "Dojo en cooldown" },
+	fase_dragon_hunter = { pct = 48,  label = "Blaze Embers" },
+	fase_magnet        = { pct = 55,  label = "Volcanic Magnet" },
+	aprender_tether    = { pct = 62,  label = "Dragon Tether" },
+	tether_manual      = { pct = 62,  label = "Dragon Tether (manual)" },
+	fase_prehistoric   = { pct = 78,  label = "Prehistoric (evento)" },
+	fase_dragonstorm   = { pct = 92,  label = "Craft Dragonstorm" },
+	craft_manual       = { pct = 92,  label = "Craft manual" },
+	done               = { pct = 100, label = "¡Dragonstorm listo!" },
+}
+local PHASE_ORDER = {
+	"comprar_breath", "fase1", "travel3", "fase_huesos", "comprar_talon", "fase2",
+	"fase_scales", "fase3", "fase_dragon_hunter", "fase_magnet", "aprender_tether",
+	"fase_prehistoric", "fase_dragonstorm", "done",
+}
+
+-- Controlador de la progresión Dragonstorm (delega en main.lua del repo)
+local DS = { loading = false, loaded = false }
+
+-- ==========================================
 -- PALETA DE COLORES (DIVINITY THEME v2)
 -- ==========================================
 local Theme = {
@@ -479,15 +522,17 @@ local State = {
 	NextObjective = "Start Dragonstorm Auto",
 	ProgressPercent = 0,
 	EssenceCurrent = 0,
-	EssenceMax = 50,
+	EssenceMax = 400,
 	CrystalsCurrent = 0,
-	CrystalsMax = 10,
-	DojoScroll = "NO (0/1)",
+	CrystalsMax = 5,
+	DojoScroll = "NO",
 	Weapon = "Melee",
 	TweenSpeed = DEFAULT_SPEED,
 	AntiAFK = true,
 	AutoMarines = true,
-	CustomTargetName = nil
+	CustomTargetName = nil,
+	ReqLine = "",
+	CurrentStep = nil
 }
 
 local function FormatNumber(n)
@@ -889,12 +934,16 @@ local function RefreshHUD()
 		Size = UDim2.new(pct / 100, 0, 1, 0)
 	}):Play()
 
-	ReqLabel.Text = string.format(
-		"Dragon Essence: %d / %d\nStorm Crystals: %d / %d\nDojo Scroll: %s",
-		tonumber(State.EssenceCurrent) or 0, tonumber(State.EssenceMax) or 50,
-		tonumber(State.CrystalsCurrent) or 0, tonumber(State.CrystalsMax) or 10,
-		tostring(State.DojoScroll)
-	)
+	if State.ReqLine and State.ReqLine ~= "" then
+		ReqLabel.Text = State.ReqLine
+	else
+		ReqLabel.Text = string.format(
+			"Dragon Essence: %d / %d\nStorm Crystals: %d / %d\nDojo Scroll: %s",
+			tonumber(State.EssenceCurrent) or 0, tonumber(State.EssenceMax) or 400,
+			tonumber(State.CrystalsCurrent) or 0, tonumber(State.CrystalsMax) or 5,
+			tostring(State.DojoScroll)
+		)
+	end
 
 	local teamName = (plr.Team and plr.Team.Name) or "Sin bando"
 	CoreLabel.Text = string.format(
@@ -964,13 +1013,53 @@ local function FindEnemy()
 	return best
 end
 
+-- Bucle principal: refleja main.lua y, si no está activo, permite el farm clásico.
+local function mirrorMainState()
+	local st = _G.DS_STATE
+	if not st then return end
+	local info = PHASES[st.step]
+	State.CurrentStep = st.step
+	State.Stage = st.label or (info and info.label) or tostring(st.step or State.Stage)
+	State.Action = st.msg or State.Action
+	State.Target = st.target or State.Target
+	State.NextObjective = st.msg or State.NextObjective
+	State.Status = st.status or State.Status
+	State.ProgressPercent = st.progress or (info and info.pct) or State.ProgressPercent
+	State.ReqLine = st.req or State.ReqLine
+	State.EssenceCurrent = st.breath or State.EssenceCurrent
+	State.EssenceMax = 400
+	State.CrystalsCurrent = st.scales or State.CrystalsCurrent
+	State.CrystalsMax = 5
+	State.DojoScroll = st.belt or State.DojoScroll
+end
+
 task.spawn(function()
-	while _G.DS_CORE do
+	while ScreenGui.Parent do
 		if State.AutoMarines and _G.DS_CORE and _G.DS_CORE.isMarines and not _G.DS_CORE.isMarines() then
 			_G.DS_CORE.selectMarines(false)
 		end
 
-		if State.Running and _G.DS_CORE then
+		if _G.DS_MAIN or DS.loading then
+			-- main.lua está al mando: solo reflejamos el paso actual en el HUD.
+			mirrorMainState()
+			State.Running = true
+		elseif State.Mode == "dragonstorm" and State.Running then
+			-- main.lua se detuvo (terminó, falló o alguien puso _G.DS_MAIN = false).
+			State.Running = false
+			State.Mode = "idle"
+			local st = _G.DS_STATE
+			if st and st.step == "done" then
+				State.Stage = "Dragonstorm completado"
+				State.ProgressPercent = 100
+				State.Status = "¡Dragonstorm listo!"
+			else
+				State.Stage = "Standby"
+				State.Action = "main se detuvo"
+				State.Status = "Revisa la consola para el motivo"
+			end
+			if _G.DS_CORE and _G.DS_CORE.unhover then pcall(_G.DS_CORE.unhover) end
+		elseif State.Running and State.Mode == "farm" and _G.DS_CORE then
+			-- Farm clásico del Hub (opcional; el modo por defecto es Dragonstorm).
 			local mob = FindEnemy()
 			if mob then
 				local mRoot = mob:FindFirstChild("HumanoidRootPart")
@@ -1004,8 +1093,8 @@ task.spawn(function()
 				State.Status = "No target nearby"
 			end
 		else
-			if _G.DS_CORE then
-				_G.DS_CORE.unhover()
+			if _G.DS_CORE and _G.DS_CORE.unhover then
+				pcall(_G.DS_CORE.unhover)
 			end
 		end
 		task.wait(0.15)
@@ -1035,18 +1124,78 @@ local function SetOpen(v)
 	end
 end
 
+-- ───────── Controlador Dragonstorm (delega en main.lua del repo) ─────────
+local function stopDragonstormFlags()
+	_G.DS_MAIN = false
+	_G.DS_RUN, _G.HU_RUN, _G.FE_RUN, _G.DJ_RUN = false, false, false, false
+	_G.CB_RUN, _G.DS_SCALES_RUN, _G.DH_RUN, _G.MG_RUN = false, false, false, false
+	_G.TT_RUN, _G.PH_RUN, _G.DS_CRAFT_RUN = false, false, false
+end
+
+local function StartDragonstorm()
+	if _G.DS_MAIN then return end -- ya está corriendo
+	DS.loading = true
+	State.Mode = "dragonstorm"
+	State.Stage = "Descargando main.lua..."
+	State.Action = "HttpGet main.lua"
+	State.Status = "Conectando con el repo..."
+	RefreshHUD()
+
+	local ok, src = pcall(function() return game:HttpGet(MAIN_URL) end)
+	if not ok or type(src) ~= "string" or src:sub(1, 3) == "404" then
+		DS.loading = false
+		State.Running = false
+		State.Stage = "Error"
+		State.Status = "No pude descargar main.lua (¿ya está subido a GitHub?)"
+		warn("[Hub] " .. State.Status)
+		RefreshHUD()
+		return
+	end
+
+	local fn, err = loadstring(src)
+	if not fn then
+		DS.loading = false
+		State.Running = false
+		State.Status = "main.lua con error: " .. tostring(err)
+		warn("[Hub] " .. State.Status)
+		RefreshHUD()
+		return
+	end
+
+	DS.loaded = true
+	task.spawn(function()
+		local okr, errr = pcall(fn)
+		DS.loading = false
+		if not okr then
+			State.Running = false
+			State.Status = "main.lua falló: " .. tostring(errr)
+			warn("[Hub] " .. State.Status)
+		elseif not _G.DS_MAIN then
+			State.Running = false
+			State.Status = "main se detuvo (mira la consola)"
+		else
+			State.Status = "main.lua ejecutándose"
+		end
+		RefreshHUD()
+	end)
+end
+
+local function StopDragonstorm()
+	stopDragonstormFlags()
+	State.Mode = "idle"
+	State.Stage = "Standby"
+	State.Target = "Ninguno"
+	State.Action = "Paused"
+	State.Status = "Detenido por el usuario"
+	if _G.DS_CORE and _G.DS_CORE.disable then pcall(_G.DS_CORE.disable) end
+end
+
 StartBtn.MouseButton1Click:Connect(function()
 	State.Running = not State.Running
-	if State.Running and _G.DS_CORE then
-		_G.DS_CORE.enable()
-		State.Stage = "Dragonstorm Auto Farm"
-		State.Action = "Engaging"
-	elseif _G.DS_CORE then
-		_G.DS_CORE.disable()
-		State.Stage = "Standby"
-		State.Target = "Ninguno"
-		State.Action = "Paused"
-		State.Status = "Stopped by user"
+	if State.Running then
+		StartDragonstorm()
+	else
+		StopDragonstorm()
 	end
 	RefreshHUD()
 end)
@@ -1085,6 +1234,7 @@ PillSummary.MouseButton1Click:Connect(function() SetOpen(not isOpen) end)
 
 CloseBtn.MouseButton1Click:Connect(function()
 	State.Running = false
+	stopDragonstormFlags()
 	if _G.DS_CORE then pcall(_G.DS_CORE.destroy) end
 	ScreenGui:Destroy()
 end)
@@ -1150,7 +1300,7 @@ local frames, lastT, fps = 0, tick(), 60
 RefreshHUD()
 
 RunSvc.RenderStepped:Connect(function()
-	frames += 1
+	frames = frames + 1
 	if tick() - lastT >= 1 then
 		fps = frames
 		frames = 0

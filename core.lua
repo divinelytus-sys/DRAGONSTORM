@@ -524,6 +524,32 @@ function Core.beli() return tonumber(dataValue("Beli")) or tonumber(dataValue("M
 function Core.frags() return tonumber(dataValue("Fragments")) or tonumber(dataValue("Fragment")) or 0 end
 function Core.level() return tonumber(dataValue("Level")) or 0 end
 
+-- ───────── compatibilidad con el Divinity Hub ─────────
+local marinesBusy, marinesLast = false, -10
+
+function Core.isMarines()
+    return plr.Team ~= nil and tostring(plr.Team.Name):lower() == "marines"
+end
+
+function Core.selectMarines(force)
+    if not force and Core.isMarines() then return true end
+    if marinesBusy or os.clock() - marinesLast < 3 then return false end
+    marinesBusy, marinesLast = true, os.clock()
+    local remotes = RS:FindFirstChild("Remotes")
+    local CommF_  = remotes and remotes:FindFirstChild("CommF_")
+    local ok = false
+    if CommF_ then
+        ok = pcall(function() CommF_:InvokeServer("SetTeam", "Marines") end)
+    end
+    marinesBusy = false
+    return ok
+end
+
+function Core.autoTeam(on)
+    _G.DS_AUTOTEAM = on and true or false
+    if _G.DS_AUTOTEAM and not Core.isMarines() then Core.selectMarines(false) end
+end
+
 -- ───────── Dojo: cinturones ─────────
 -- Los cinturones NO son items del inventario: se deducen de la quest del Dojo.
 local BELT_ORDER = {"White", "Yellow", "Orange", "Green", "Blue", "Purple", "Red", "Black"}

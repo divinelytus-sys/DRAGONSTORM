@@ -28,6 +28,9 @@ local CFG = {
     MODULE_GRACE  = 6,               -- seg antes de considerar que un módulo se atascó
 }
 
+-- Estado que consume el Divinity Hub (y cualquier HUD externo)
+_G.DS_STATE = _G.DS_STATE or {}
+
 _G.DS_MAIN = false
 task.wait(0.3)
 _G.DS_MAIN = true
@@ -342,6 +345,61 @@ local function report()
     print("[Main] ─────────────────────────────────")
 end
 
+-- ───────── estado para el Divinity Hub ─────────
+-- Mapa "cuál es cuál": porcentaje y etiqueta legible de cada paso.
+local PHASE_PCT = {
+    core_missing = 0,   need_level700 = 3,  travel2 = 4,
+    comprar_breath = 5, fase1 = 8,          need_level1500 = 12, travel3 = 13,
+    fase_huesos = 16,   comprar_talon = 20, fase2 = 24,          fase_scales = 28,
+    fase3 = 35,         claim = 36,          manual_belt = 38,
+    dojo_check = 40,    dojo_wait = 40,
+    fase_dragon_hunter = 48, fase_magnet = 55,
+    aprender_tether = 62, tether_manual = 62,
+    fase_prehistoric = 78, fase_dragonstorm = 92, craft_manual = 92,
+    done = 100,
+}
+local PHASE_LABEL = {
+    core_missing = "Cargando core",        need_level700 = "Necesitas nivel 700",
+    travel2 = "Viajando al Second Sea",    comprar_breath = "Dragon Breath (Sabi)",
+    fase1 = "Maestría Dragon Breath 400",  need_level1500 = "Necesitas nivel 1500",
+    travel3 = "Viajando al Third Sea",     fase_huesos = "Bones / Fire Essence",
+    comprar_talon = "Dragon Talon (Uzoth)", fase2 = "Maestría Dragon Talon 500",
+    fase_scales = "Dragon Scales",         fase3 = "Dojo belts",
+    claim = "Reclamando cinturón",         manual_belt = "Cinturón manual (Orange/Blue)",
+    dojo_check = "Revisando Dojo",         dojo_wait = "Dojo en cooldown",
+    fase_dragon_hunter = "Blaze Embers",   fase_magnet = "Volcanic Magnet",
+    aprender_tether = "Dragon Tether",     tether_manual = "Dragon Tether (manual)",
+    fase_prehistoric = "Prehistoric (evento)", fase_dragonstorm = "Craft Dragonstorm",
+    craft_manual = "Craft manual",         done = "¡Dragonstorm listo!",
+}
+
+local function publishState(step, msg)
+    local C = _G.DS_CORE
+    local breath, talon = 0, 0
+    if C then
+        local bt = tool(CFG.BREATH)
+        local tt = tool(CFG.TALON)
+        breath = bt and mastery(bt) or 0
+        talon  = tt and mastery(tt) or 0
+    end
+    local belt   = (C and C.ownedBelt) and C.ownedBelt() or nil
+    local tether = (C and C.hasTether) and C.hasTether() or false
+    local e, b, sc = eggs(), bones(), scales()
+
+    local label = PHASE_LABEL[step] or step
+    local req = ("Breath %d/400 · Talon %d/500\nScales %d/5 · Embers %d/30\nEggs %d/2 · Bones %d/10 · Belt: %s")
+        :format(breath, talon, sc, embers(), e, b, belt or "NO")
+
+    _G.DS_STATE = {
+        step = step, label = label, msg = msg or "",
+        progress = (step == "done") and 100 or (PHASE_PCT[step] or 0),
+        target = msg or "", status = req, req = req,
+        breath = breath, talon = talon, scales = sc, embers = embers(),
+        eggs = e, bones = b, scrap = scrap(),
+        belt = belt or "NO", tether = tether,
+    }
+end
+
 -- ───────── arranque ─────────
 joinMarines()
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -366,6 +424,7 @@ task.spawn(function()
     while _G.DS_MAIN do
         local s, msg = state()
         local sleepFor = CFG.CHECK_EVERY
+        publishState(s, msg)
 
         if s ~= active then
             stopAll()
@@ -447,5 +506,13 @@ task.spawn(function()
     end
 
     stopAll()
+    local st = _G.DS_STATE or {}
+    if st.step ~= "done" then
+        _G.DS_STATE = { step = st.step or "idle", label = st.label or "Detenido", msg = st.msg or "",
+            progress = st.progress or 0, target = "", status = st.status or "main detenido",
+            req = st.req or "", breath = st.breath or 0, talon = st.talon or 0,
+            scales = st.scales or 0, embers = st.embers or 0, eggs = st.eggs or 0,
+            bones = st.bones or 0, scrap = st.scrap or 0, belt = st.belt or "NO", tether = st.tether or false }
+    end
     print("[Main] detenido.")
 end)
