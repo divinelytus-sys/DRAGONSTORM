@@ -54,7 +54,7 @@ local SET_FILE = CFG.DIR .. "/local_" .. plr.Name .. ".json"
 local S = {role = nil, partner = nil, mode = "local", relay = "", room = ""}
 
 local function saveSettings()
-    _G.DS_PAIR_SET = {role = S.role, partner = S.partner, mode = S.mode, relay = S.relay, room = S.room}
+    _G.DS_PAIR_SET = {role = S.role, partner = S.partner, mode = S.mode, relay = S.relay, room = S.room, tradePos = S.tradePos}
     if hasFs then pcall(function() writefile(SET_FILE, HttpService:JSONEncode(_G.DS_PAIR_SET)) end) end
 end
 
@@ -67,7 +67,7 @@ do
         if ok and type(res) == "table" then src = res end
     end
     if type(src) == "table" then
-        for _, k in ipairs({"role", "partner", "mode", "relay", "room"}) do
+        for _, k in ipairs({"role", "partner", "mode", "relay", "room", "tradePos"}) do
             if src[k] ~= nil then S[k] = src[k] end
         end
     end
@@ -146,12 +146,12 @@ end
 
 -- ───────── escoger rol / pareja (lo usa el panel) ─────────
 function Pair.settings()
-    return {role = S.role, partner = S.partner, mode = S.mode, relay = S.relay, room = S.room}
+    return {role = S.role, partner = S.partner, mode = S.mode, relay = S.relay, room = S.room, tradePos = S.tradePos}
 end
 
 function Pair.configure(t)
     if type(t) ~= "table" then return end
-    for _, k in ipairs({"role", "partner", "mode", "relay", "room"}) do
+    for _, k in ipairs({"role", "partner", "mode", "relay", "room", "tradePos"}) do
         if t[k] ~= nil then S[k] = (t[k] ~= "") and t[k] or nil end
     end
     if S.partner == plr.Name then S.partner = nil end
@@ -176,6 +176,20 @@ function Pair.role()
 end
 
 function Pair.partner() return S.partner end
+
+-- posición de la zona de intercambio (se guarda parándote junto a una mesa; sirve aunque esté lejos/sin cargar)
+function Pair.getTradePos()
+    local t = S.tradePos
+    if type(t) == "table" and t[1] then return Vector3.new(t[1], t[2], t[3]) end
+end
+
+function Pair.saveTradePos()
+    local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+    if not root then return false end
+    local v = root.Position
+    Pair.configure({tradePos = {v.X, v.Y, v.Z}})
+    return true
+end
 
 function Pair.players()
     local list = {}
@@ -237,7 +251,7 @@ function Pair.status()
     return {
         role = S.role, partner = p, mode = S.mode, relayActive = useRelay() and true or false,
         online = on, sameServer = p and Pair.sameServer(p) or false, err = lastErr,
-        hasFs = hasFs, hasHttp = httpFn ~= nil,
+        hasFs = hasFs, hasHttp = httpFn ~= nil, tradePos = S.tradePos ~= nil,
     }
 end
 
@@ -946,7 +960,20 @@ function Pair.sitNear(pos, which, partnerName)
         pos = r and r.Position
     end
     if not pos then return false end
-    pcall(function() plr:RequestStreamAroundAsync(pos) end)
+    local ref = Pair.getTradePos() or pos
+    -- vuela a la zona de mesas (si están lejos no están cargadas y no se ven) y pide que cargue
+    local function ensureNear()
+        local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+        local Core = _G.DS_CORE
+        if root and Core and (root.Position - ref).Magnitude > 25 then
+            Pair.log(("volando a la zona de mesas (%d studs)"):format((root.Position - ref).Magnitude))
+            Pair.unsit()
+            Core.unhover()
+            Core.flyTo(CFrame.new(ref + Vector3.new(0, 6, 0)), 180)
+        end
+        pcall(function() plr:RequestStreamAroundAsync(ref) end)
+    end
+    pcall(function() plr:RequestStreamAroundAsync(ref) end)
 
     local function pick()
         local best, bd
@@ -965,7 +992,7 @@ function Pair.sitNear(pos, which, partnerName)
                 end
             end
             if ok then
-                local d = (seat.Position - pos).Magnitude
+                local d = (seat.Position - ref).Magnitude
                 if not bd or d < bd then best, bd = seat, d end
             end
         end
@@ -974,12 +1001,15 @@ function Pair.sitNear(pos, which, partnerName)
 
     local best = pick()
     if not best then
-        -- quizá aún no cargó (streaming): esperar un poco y volver a buscar
-        task.wait(1.5)
-        best = pick()
+        for _ = 1, 3 do
+            ensureNear()
+            task.wait(1.5)
+            best = pick()
+            if best then break end
+        end
     end
     if not best then
-        warn(("[Pareja] no encontré asiento %s libre cerca (mesas vistas: %d). Prueba _G.DS_PAIR.debugTables()")
+        warn(("[Pareja] no encontré asiento %s libre cerca (mesas vistas: %d). Párate junto a una mesa y pulsa GUARDAR MESA AQUÍ en el panel (o _G.DS_PAIR.debugSeats())")
             :format(which, #Pair.tradeTables(true)))
         return false
     end

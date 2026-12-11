@@ -1994,6 +1994,26 @@ local StatusStroke = Instance.new("UIStroke", StatusBox)
 StatusStroke.Color = Theme.BorderNeutral
 local StatusText = PLabel("", 8, 5, 510, 52, Theme.TextSecondary, 9, false, StatusBox)
 
+local TestBtn = MakeBtn("PROBAR ASIENTOS", UDim2.new(0, 126, 0, 22), UDim2.new(0, RX, 0, 186), Theme.BgCardAlt, Theme.Gold, Theme.GoldBorder, PairPanel)
+local SaveBtn = MakeBtn("GUARDAR MESA AQUÍ", UDim2.new(0, 130, 0, 22), UDim2.new(0, RX + 130, 0, 186), Theme.BgCardAlt, Theme.StormCyan, Theme.StormBlue, PairPanel)
+TestBtn.MouseButton1Click:Connect(function()
+	task.spawn(function()
+		local P = PairLoad()
+		if not P then return end
+		TestBtn.Text = "PROBANDO..."
+		local ok, msg = P.testTrade()
+		TestBtn.Text = "PROBAR ASIENTOS"
+		FooterLabel.Text = "Divinity Hub • Prueba asientos: " .. tostring(msg)
+	end)
+end)
+SaveBtn.MouseButton1Click:Connect(function()
+	local P = PairLoad()
+	if not P then return end
+	local ok = P.saveTradePos()
+	FooterLabel.Text = ok and "Divinity Hub • Zona de mesas guardada (las cuentas volarán aquí)" or "Divinity Hub • Sin personaje"
+	renderPair()
+end)
+
 local pickedName = nil
 local lastListKey = ""
 
@@ -2085,6 +2105,8 @@ local function renderPair()
 	else
 		lines[#lines + 1] = "Elige a tu pareja en la lista o escribe su nombre."
 	end
+	if s.role then lines[#lines + 1] = "Zona de mesas: " .. (st.tradePos and "guardada ✔" or "sin guardar (párate junto a una mesa y pulsa GUARDAR MESA AQUÍ)") end
+	if P.logLines and #P.logLines > 0 then lines[#lines + 1] = "Último: " .. P.logLines[#P.logLines] end
 	StatusText.Text = table.concat(lines, "\n")
 end
 
