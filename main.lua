@@ -638,6 +638,8 @@ do
         end
     end
 end
+-- cargar pareja.lua ANTES de decidir nada: así main sabe desde el primer ciclo si esta cuenta es el ayudante
+if not _G.DS_PAIR then pcall(run, "pareja") end
 task.wait(0.4)
 report()
 
@@ -661,9 +663,12 @@ task.spawn(function()
             local P = _G.DS_PAIR
             local okR, role = false, nil
             if P then okR, role = pcall(P.role) end
-            if okR and role == "helper" and _G.AY_ALIVE then
-                if active then
-                    print("[Main] esta cuenta es el AYUDANTE: pauso el farmeo mientras ayudante.lua trabaja")
+            if okR and role == "helper" then
+                -- la cuenta ayudante NUNCA farmea con main: solo la maneja ayudante.lua
+                -- (antes, si ayudante.lua aún no estaba vivo, main arrancaba fase_huesos y se pisaban)
+                if active or not _G.DS_HELPER_NOTED then
+                    _G.DS_HELPER_NOTED = true
+                    print("[Main] esta cuenta es el AYUDANTE: main no farmea aquí, solo ayudante.lua")
                     stopAll()
                     active = nil
                 end
