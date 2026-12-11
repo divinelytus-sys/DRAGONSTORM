@@ -38,6 +38,10 @@ local CFG = {
 -- Estado que consume el Divinity Hub (y cualquier HUD externo)
 _G.DS_STATE = _G.DS_STATE or {}
 
+-- cada ejecución tiene su número: una copia vieja de main (que seguía esperando dentro de su
+-- bucle cuando se recargó) ya no revive al volver DS_MAIN a true; solo la más nueva sigue.
+_G.DS_MAIN_GEN = (_G.DS_MAIN_GEN or 0) + 1
+local MAIN_GEN = _G.DS_MAIN_GEN
 _G.DS_MAIN = false
 task.wait(0.3)
 _G.DS_MAIN = true
@@ -645,7 +649,7 @@ task.spawn(function()
 
     local pending, pendingN = nil, 0
 
-    while _G.DS_MAIN do
+    while _G.DS_MAIN and _G.DS_MAIN_GEN == MAIN_GEN do
         if not playerReady() then
             task.wait(0.5)
             continue
@@ -777,6 +781,7 @@ task.spawn(function()
         task.wait(sleepFor)
     end
 
+    if _G.DS_MAIN_GEN ~= MAIN_GEN then return end   -- copia vieja: no apagar a la nueva
     stopAll()
     pcall(function() if _G.DS_CORE and _G.DS_CORE.disable then _G.DS_CORE.disable(true) end end)
     local st = _G.DS_STATE or {}

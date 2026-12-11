@@ -110,6 +110,13 @@ function handlers.pickup_fruit(a)
     return true, "recogida"
 end
 
+-- Orange: conseguir una fruta para intercambiar (la que tenga o girando una)
+function handlers.get_fruit()
+    local ok, n = Pair.getTradeFruit()
+    if not ok then return false, n end
+    return true, "lista", {give = n}
+end
+
 function handlers.unsit()
     return Pair.unsit(), "de pie"
 end

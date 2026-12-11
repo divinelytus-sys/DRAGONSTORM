@@ -805,22 +805,24 @@ end
 -- Orange: Spin <-> Rocket en la mesa de intercambio
 local function orangeFlow(Pair, helper)
     Pair.spyTrade(true)   -- deja log en DragonstormPair/trade_log_<cuenta>.txt
-    local CF = Pair.CFG
-    local give, theirs = CF.MAIN_GIVES, CF.HELPER_GIVES   -- yo: Rocket, ayudante: Spin (giro)
-
-    -- si alguna cuenta no tiene su fruta guardada, la consigue (saca la física o la compra) y la guarda
-    local okG, msgG = Pair.ensureFruit(give)
-    if not okG then return false, "no pude conseguir " .. give .. ": " .. tostring(msgG) end
-    local okH, msgH = Pair.call("ensure_fruit", {name = theirs}, 90)
-    if not okH then return false, "el ayudante no pudo conseguir " .. theirs .. ": " .. tostring(msgH) end
+    -- las frutas no se compran: cada cuenta usa la que tenga o la que le salga al girar
+    local okG, give = Pair.getTradeFruit()
+    if not okG then return false, "no pude conseguir una fruta para mí: " .. tostring(give) end
+    local okH, msgH, dataH = Pair.call("get_fruit", {}, 180)
+    if not okH then return false, "el ayudante no pudo conseguir una fruta: " .. tostring(msgH) end
+    local theirs = dataH and dataH.give
+    if not theirs then return false, "el ayudante no dijo qué fruta tiene" end
+    print(("[Dojo] Orange: yo doy %s, el ayudante da %s"):format(give, theirs))
 
     local ok, msg, data = Pair.call("trade_prepare", {receive = give}, 120)
     if not ok then return false, "ayudante no se preparó: " .. tostring(msg) end
     if data and data.give and data.give ~= theirs then
-        warn("[Dojo] Orange: el ayudante ofrece " .. tostring(data.give) .. " en vez de " .. theirs)
+        warn("[Dojo] Orange: el ayudante ahora ofrece " .. tostring(data.give) .. " en vez de " .. theirs)
         theirs = data.give
     end
-    if theirs == give then return false, "las dos cuentas ofrecen " .. give .. " (hace falta una Spin y otra Rocket)" end
+    if theirs == give then
+        return false, "las dos cuentas tienen la misma fruta (" .. give .. "): una debe girar otra distinta"
+    end
     local freed, why = Pair.freeSlot(theirs)
     if not freed then return false, tostring(why) end
 

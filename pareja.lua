@@ -318,6 +318,14 @@ function Pair.serve(handlers, running)
     end
 end
 
+Pair.logLines = {}
+function Pair.log(m)
+    print("[Pareja] " .. m)
+    table.insert(Pair.logLines, os.date("%H:%M:%S ") .. m)
+    while #Pair.logLines > 6 do table.remove(Pair.logLines, 1) end
+end
+
+
 -- ───────── frutas ─────────
 local function invoke(...)
     local args = {...}
@@ -371,6 +379,10 @@ function Pair.tradeFruit()
     for _, n in ipairs(CFG.FRUITS) do
         if (s[n] or 0) >= 1 then return n end
     end
+    local names = {}
+    for n, c in pairs(s) do if c >= 1 then names[#names + 1] = n end end
+    table.sort(names)
+    return names[1]
 end
 
 local function waitFor(fn, secs)
@@ -584,7 +596,7 @@ end
 
 -- Gira una fruta y devuelve la Tool nueva (tirable). Si ya tengo una fruta tirable en la mochila, usa esa
 -- y no gasta Beli. Devuelve nil, motivo si no se pudo.
-function Pair.rollFruit()
+function Pair.rollFruit(any)
     local held = Pair.heldFruit()
     if held and held.CanBeDropped then return held end
     if held and not Pair.store(held) then
@@ -595,7 +607,7 @@ function Pair.rollFruit()
     local function result()
         local nt = waitFor(function() return newFruit(before) end, CFG.ROLL_WAIT)
         if nt then
-            if nt.CanBeDropped then return nt end
+            if nt.CanBeDropped or any then return nt end
             Pair.store(nt)
             return nil, "la fruta que salió (" .. nt.Name .. ") no se puede tirar"
         end
@@ -634,6 +646,30 @@ function Pair.rollFruit()
     return result()
 end
 
+-- ───────── conseguir una fruta para intercambiar (Orange) ─────────
+-- Las frutas NO se pueden comprar a gusto: solo salen al girar con el Cousin (la que toque).
+-- Usa la fruta que ya tengas guardada; si no, guarda la que cargues; si no, gira una.
+function Pair.getTradeFruit()
+    local n = Pair.tradeFruit()
+    if n then return true, n end
+    local t = Pair.heldFruit()
+    if not t then
+        Pair.log("sin fruta: giro una con el Cousin")
+        local nt, why = Pair.rollFruit(true)
+        if not nt then
+            n = Pair.tradeFruit()                       -- a veces sale directo al almacén
+            if n then return true, n end
+            return false, why or "no pude girar una fruta"
+        end
+        t = nt
+    end
+    if not Pair.store(t) then return false, "no pude guardar " .. t.Name .. " en el almacén" end
+    n = waitFor(function() return Pair.tradeFruit() end, 6)
+    if not n then return false, t.Name .. " no quedó guardada" end
+    Pair.log("fruta para el intercambio: " .. n)
+    return true, n
+end
+
 -- ───────── conseguir Spin / Rocket guardada (Orange) ─────────
 -- Si no tengo la fruta guardada: saca la física que tenga, o la compra al Blox Fruit Dealer, y la guarda.
 function Pair.ensureFruit(storeName)
@@ -641,7 +677,19 @@ function Pair.ensureFruit(storeName)
     if (Pair.stored()[storeName] or 0) >= 1 then return true, "ya tengo " .. storeName end
 
     local tn = toolNameOf(storeName)
-    local t = Pair.heldFruit(tn)
+    local base = storeName:match("^(.-)%-") or storeName
+    -- fruta física con ese nombre (exacto o que lo contenga)
+    local function heldLike()
+        local t = Pair.heldFruit(tn)
+        if t then return t end
+        for _, c in ipairs({plr.Character, plr.Backpack}) do
+            for _, x in ipairs(c and c:GetChildren() or {}) do
+                if x:IsA("Tool") and x.Name:lower():find(base:lower(), 1, true) and x.Name:find("Fruit") then return x end
+            end
+        end
+    end
+
+    local t = heldLike()
     if not t then
         if not CFG.BUY_FRUIT then return false, "no tengo " .. storeName .. " (BUY_FRUIT = false)" end
         local list, found = invoke("GetFruits", false), false
@@ -649,9 +697,17 @@ function Pair.ensureFruit(storeName)
             if f.Name == storeName and f.OnSale then found = true break end
         end
         if not found then return false, storeName .. " no está en stock en el Blox Fruit Dealer" end
-        invoke("PurchaseRawFruit", storeName)
-        t = waitFor(function() return Pair.heldFruit(tn) end, 6)
-        if not t then return false, "no pude comprar " .. storeName end
+        local res = invoke("PurchaseRawFruit", storeName)
+        Pair.log("compra de " .. storeName .. " -> " .. tostring(res))
+        -- el Dealer puede dejar la fruta en la mochila O mandarla directo al almacén
+        local t0 = os.clock()
+        while os.clock() - t0 < 8 do
+            t = heldLike()
+            if t then break end
+            if (Pair.stored()[storeName] or 0) >= 1 then return true, "compré " .. storeName .. " (quedó en el almacén)" end
+            task.wait(0.6)
+        end
+        if not t then return false, "no pude comprar " .. storeName .. " (respuesta del Dealer: " .. tostring(res) .. ")" end
     end
     if not Pair.store(t) then return false, "no pude guardar " .. storeName .. " en el almacén" end
     if (Pair.stored()[storeName] or 0) < 1 then return false, storeName .. " no quedó guardada" end
@@ -683,21 +739,56 @@ local function seatsOf(model)
 end
 
 local tableCache, tableCacheT = {}, -100
+local function nameHit(n)
+    n = tostring(n):lower()
+    return n:find("trade", 1, true) or n:find("intercambio", 1, true) or n:find("exchange", 1, true)
+end
+local function inBoats(inst)
+    local boats = workspace:FindFirstChild("Boats")
+    return boats ~= nil and inst:IsDescendantOf(boats)
+end
+
 function Pair.tradeTables(force)
     if not force and os.clock() - tableCacheT < 5 then
-        -- limpiar mesas que ya no existen (streaming)
         local alive = {}
         for _, t in ipairs(tableCache) do if t.p1.Parent and t.p2.Parent then alive[#alive + 1] = t end end
         if #alive > 0 then return alive end
     end
-    local list, seen = {}, {}
-    for _, d in ipairs(workspace:GetDescendants()) do
-        if d:IsA("Model") and d.Name:lower():find("trade") and not seen[d] then
+    local list, used = {}, {}
+    local function add(container, p1, p2, how)
+        if p1 and p2 and p1 ~= p2 and not used[p1] and not used[p2] then
+            used[p1], used[p2] = true, true
+            list[#list + 1] = {model = container, p1 = p1, p2 = p2, how = how}
+        end
+    end
+    local desc = workspace:GetDescendants()
+    -- 1) cualquier Model/Folder/Part con "trade" en el nombre y 2 asientos adentro
+    for _, d in ipairs(desc) do
+        if (d:IsA("Model") or d:IsA("Folder") or d:IsA("BasePart")) and nameHit(d.Name) then
             local p1, p2 = seatsOf(d)
-            if p1 and p2 then
-                seen[d] = true
-                list[#list + 1] = {model = d, p1 = p1, p2 = p2}
+            add(d, p1, p2, "nombre")
+        end
+    end
+    -- 2) asientos llamados P1 y P2 en el mismo padre
+    if #list == 0 then
+        for _, d in ipairs(desc) do
+            if isSeat(d) and d.Name == "P1" and d.Parent and not inBoats(d) then
+                local o = d.Parent:FindFirstChild("P2")
+                if isSeat(o) then add(d.Parent, d, o, "P1/P2") end
             end
+        end
+    end
+    -- 3) heurística: padres con exactamente 2 asientos (fuera de barcos)
+    if #list == 0 then
+        local by = {}
+        for _, d in ipairs(desc) do
+            if isSeat(d) and d.Parent and not inBoats(d) then
+                by[d.Parent] = by[d.Parent] or {}
+                table.insert(by[d.Parent], d)
+            end
+        end
+        for par, seats in pairs(by) do
+            if #seats == 2 then add(par, seats[1], seats[2], "2 asientos") end
         end
     end
     tableCache, tableCacheT = list, os.clock()
@@ -720,6 +811,56 @@ function Pair.debugTables()
             t.p2.Name, tostring(occupantName(t.p2) or "libre"), tostring(t.p2.Disabled)))
     end
     return list
+end
+
+
+-- lista TODOS los asientos del mapa (para ver cómo se llaman las mesas de intercambio)
+function Pair.debugSeats()
+    local n = 0
+    print("[Pareja] asientos en workspace (fuera de barcos):")
+    for _, d in ipairs(workspace:GetDescendants()) do
+        if isSeat(d) and not inBoats(d) then
+            n = n + 1
+            if n <= 80 then
+                print(("  %s | Disabled=%s | ocupa=%s | pos=%s"):format(d:GetFullName(), tostring(d.Disabled),
+                    tostring(occupantName(d) or "libre"), tostring(d.Position)))
+            end
+        end
+    end
+    print(("[Pareja] total: %d"):format(n))
+    return n
+end
+
+-- Prueba SOLO de los asientos (sin estilos, sin Dojo, sin frutas): la principal se sienta en P1,
+-- el ayudante en P2, esperan unos segundos y se levantan. Corre desde el panel.
+function Pair.testTrade()
+    if Pair.role() ~= "main" then return false, "esta cuenta debe ser PRINCIPAL" end
+    local helper = Pair.partner()
+    if not helper then return false, "elige a la pareja" end
+    if not Pair.sameServer(helper) then return false, helper .. " no está en este servidor" end
+    if not Pair.online(helper) then return false, helper .. " no responde (¿Hub corriendo en esa cuenta y rol AYUDANTE?)" end
+    local list = Pair.tradeTables(true)
+    Pair.log(("mesas encontradas: %d"):format(#list))
+    if #list == 0 then
+        Pair.debugSeats()
+        return false, "no encontré mesas: mira la consola (F9), salió la lista de asientos"
+    end
+    local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+    if not root then return false, "sin personaje" end
+    -- la mesa libre más cercana
+    Pair.unsit()
+    local ok, seat = Pair.sitNear(root.Position, "P1")
+    if not ok then return false, "no pude sentarme en P1 (mira la consola)" end
+    Pair.log("principal sentada en " .. seat:GetFullName())
+    root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") or root
+    local ok2, msg2 = Pair.call("trade_sit", {
+        pos = Pair.vec(root.Position), seat = Pair.vec(seat.Position), partner = plr.Name,
+    }, 90)
+    Pair.log("ayudante: " .. tostring(msg2))
+    task.wait(4)
+    pcall(Pair.call, "unsit", {}, 15)
+    Pair.unsit()
+    return ok2, ok2 and "los dos se sentaron bien" or tostring(msg2)
 end
 
 -- levantarse de cualquier asiento (si estás sentado, mover el root arrastra el asiento/soldadura)
@@ -755,6 +896,7 @@ function Pair.sitOn(seat)
     if (root.Position - seat.Position).Magnitude > 10 and Core then
         Core.flyTo(seat.CFrame * CFrame.new(0, 3, 0), 180)
     end
+    pcall(function() if seat.Disabled then seat.Disabled = false end end)
     for attempt = 1, 4 do
         if not seatFree(seat) then
             print("[Pareja] el asiento " .. seat:GetFullName() .. " lo ocupa " .. tostring(occupantName(seat)))
