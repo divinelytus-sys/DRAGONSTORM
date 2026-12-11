@@ -1368,11 +1368,8 @@ DojoLine.TextYAlignment = Enum.TextYAlignment.Top
 DojoLine.Parent = RightCard
 
 local RefreshBtn = MakeBtn("REFRESCAR DATOS", UDim2.new(1, -14, 0, 22), UDim2.new(0, 7, 0, 92),  Theme.BgCardAlt, Theme.GoldSoft, Theme.GoldBorder, RightCard)
--- Pareja Orange/Blue (en este hueco estaba "FORZAR MARINES", que repetía el botón MARINES de arriba)
-local PairMainBtn = MakeBtn("PRINC: –", UDim2.new(0.5, -10, 0, 20), UDim2.new(0, 7, 0, 117), Theme.BgCardAlt, Theme.GoldSoft, Theme.GoldBorder, RightCard)
-local PairHelpBtn = MakeBtn("AYUD: –",  UDim2.new(0.5, -10, 0, 20), UDim2.new(0.5, 3, 0, 117), Theme.BgCardAlt, Theme.StormCyan, Theme.StormBlue, RightCard)
-PairMainBtn.TextTruncate = Enum.TextTruncate.AtEnd
-PairHelpBtn.TextTruncate = Enum.TextTruncate.AtEnd
+local PairBtn = MakeBtn("MODO PAREJA", UDim2.new(1, -14, 0, 20), UDim2.new(0, 7, 0, 117), Theme.BgCardAlt, Theme.StormCyan, Theme.StormBlue, RightCard)
+PairBtn.TextTruncate = Enum.TextTruncate.AtEnd
 
 -- Stats en tiempo real
 local LvlCard  = MakeCard(UDim2.new(0, 176, 0, 46), UDim2.new(0, 9, 0, 216),   Theme.StormCyan,   Theme.BgCard, Color3.fromRGB(16, 25, 42), Color3.fromRGB(12, 16, 28))
@@ -1868,59 +1865,308 @@ end
 
 local function PairRefresh()
 	local P = _G.DS_PAIR
-	local m, h
-	if P then m, h = P.get() end
-	PairMainBtn.Text = "PRINC: " .. (m or "–")
-	PairHelpBtn.Text = "AYUD: " .. (h or "–")
+	local s = P and P.settings()
+	if s and s.role and s.partner then
+		PairBtn.Text = (s.role == "main" and "PRINCIPAL" or "AYUDANTE") .. " ▸ " .. s.partner
+	elseif s and s.role then
+		PairBtn.Text = (s.role == "main" and "PRINCIPAL" or "AYUDANTE") .. " ▸ elige pareja"
+	else
+		PairBtn.Text = "MODO PAREJA"
+	end
 end
 
-local function PairCycle(which)
-	local P = PairLoad()
+-- Panel de selección (overlay dentro de MainFrame; ZIndex alto para tapar las tarjetas de abajo)
+local PairPanel = Instance.new("Frame")
+PairPanel.Name = "PairPanel"
+PairPanel.Size = UDim2.new(1, -18, 1, -48)
+PairPanel.Position = UDim2.new(0, 9, 0, 40)
+PairPanel.BackgroundColor3 = Theme.BgMain
+PairPanel.BorderSizePixel = 0
+PairPanel.Active = true
+PairPanel.Visible = false
+PairPanel.ZIndex = 50
+PairPanel.Parent = MainFrame
+Instance.new("UICorner", PairPanel).CornerRadius = UDim.new(0, 10)
+local PairPanelStroke = Instance.new("UIStroke", PairPanel)
+PairPanelStroke.Color = Theme.StormCyan
+PairPanelStroke.Thickness = 1.2
+
+local function PLabel(text, x, y, w, h, col, size, bold, parent)
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency = 1
+	l.Position = UDim2.new(0, x, 0, y)
+	l.Size = UDim2.new(0, w, 0, h)
+	l.Text = text
+	l.TextColor3 = col or Theme.TextSecondary
+	l.Font = bold and Enum.Font.GothamBold or Enum.Font.GothamMedium
+	l.TextSize = size or 9
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.TextYAlignment = Enum.TextYAlignment.Top
+	l.TextWrapped = true
+	l.Parent = parent or PairPanel
+	return l
+end
+
+local function PBox(placeholder, x, y, w, h, parent)
+	local t = Instance.new("TextBox")
+	t.Position = UDim2.new(0, x, 0, y)
+	t.Size = UDim2.new(0, w, 0, h)
+	t.BackgroundColor3 = Theme.BgCardAlt
+	t.TextColor3 = Theme.TextPrimary
+	t.PlaceholderText = placeholder
+	t.PlaceholderColor3 = Theme.TextMuted
+	t.Text = ""
+	t.ClearTextOnFocus = false
+	t.Font = Enum.Font.Gotham
+	t.TextSize = 9
+	t.TextXAlignment = Enum.TextXAlignment.Left
+	t.TextTruncate = Enum.TextTruncate.AtEnd
+	t.Parent = parent or PairPanel
+	Instance.new("UICorner", t).CornerRadius = UDim.new(0, 5)
+	local s = Instance.new("UIStroke", t)
+	s.Color = Theme.BorderNeutral
+	local pad = Instance.new("UIPadding", t)
+	pad.PaddingLeft = UDim.new(0, 6)
+	return t
+end
+
+PLabel("MODO PAREJA  ·  Orange / Blue", 10, 7, 300, 14, Theme.StormCyanSoft, 10, true)
+local PCloseBtn = MakeBtn("CERRAR ×", UDim2.new(0, 70, 0, 20), UDim2.new(1, -80, 0, 5), Theme.CrimsonBg, Theme.Crimson, Theme.CrimsonBorder, PairPanel)
+
+-- Columna izquierda: rol + pareja
+PLabel("1 · ESTA CUENTA ES", 10, 30, 250, 12, Theme.GoldSoft, 9, true)
+local RoleMain = MakeBtn("PRINCIPAL", UDim2.new(0, 124, 0, 22), UDim2.new(0, 10, 0, 44), Theme.BgCardAlt, Theme.TextMuted, Theme.BorderNeutral, PairPanel)
+local RoleHelp = MakeBtn("AYUDANTE", UDim2.new(0, 124, 0, 22), UDim2.new(0, 140, 0, 44), Theme.BgCardAlt, Theme.TextMuted, Theme.BorderNeutral, PairPanel)
+
+PLabel("2 · SU PAREJA (jugadores en este servidor)", 10, 72, 260, 12, Theme.GoldSoft, 9, true)
+local ListFrame = Instance.new("ScrollingFrame")
+ListFrame.Position = UDim2.new(0, 10, 0, 86)
+ListFrame.Size = UDim2.new(0, 254, 0, 84)
+ListFrame.BackgroundColor3 = Theme.BgCard
+ListFrame.BorderSizePixel = 0
+ListFrame.ScrollBarThickness = 3
+ListFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+ListFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+ListFrame.Parent = PairPanel
+Instance.new("UICorner", ListFrame).CornerRadius = UDim.new(0, 6)
+local ListStroke = Instance.new("UIStroke", ListFrame)
+ListStroke.Color = Theme.BorderNeutral
+local ListLayout = Instance.new("UIListLayout", ListFrame)
+ListLayout.Padding = UDim.new(0, 2)
+local ListPad = Instance.new("UIPadding", ListFrame)
+ListPad.PaddingTop, ListPad.PaddingLeft, ListPad.PaddingRight = UDim.new(0, 3), UDim.new(0, 3), UDim.new(0, 6)
+
+PLabel("o escribe el nombre exacto (si aún no entra al servidor):", 10, 174, 254, 12, Theme.TextMuted, 8, false)
+local NameBox = PBox("Nombre de usuario de la otra cuenta", 10, 187, 196, 22)
+local NameOk = MakeBtn("USAR", UDim2.new(0, 52, 0, 22), UDim2.new(0, 212, 0, 187), Theme.BgCardAlt, Theme.GoldSoft, Theme.GoldBorder, PairPanel)
+
+-- Columna derecha: conexión
+local RX = 280
+PLabel("3 · CONEXIÓN ENTRE LAS CUENTAS", RX, 30, 250, 12, Theme.GoldSoft, 9, true)
+local ModeLocal = MakeBtn("MISMA PC", UDim2.new(0, 124, 0, 22), UDim2.new(0, RX, 0, 44), Theme.BgCardAlt, Theme.TextMuted, Theme.BorderNeutral, PairPanel)
+local ModeRelay = MakeBtn("OTRA PC (internet)", UDim2.new(0, 130, 0, 22), UDim2.new(0, RX + 130, 0, 44), Theme.BgCardAlt, Theme.TextMuted, Theme.BorderNeutral, PairPanel)
+
+local RelayHolder = Instance.new("Frame")
+RelayHolder.BackgroundTransparency = 1
+RelayHolder.Position = UDim2.new(0, RX, 0, 72)
+RelayHolder.Size = UDim2.new(0, 260, 0, 100)
+RelayHolder.Parent = PairPanel
+
+PLabel("URL de la base (Firebase Realtime DB u otra REST):", 0, 0, 260, 12, Theme.TextMuted, 8, false, RelayHolder)
+local UrlBox = PBox("https://TU-PROYECTO-default-rtdb.firebaseio.com", 0, 13, 260, 22, RelayHolder)
+PLabel("Código de sala (el MISMO en las dos cuentas):", 0, 40, 260, 12, Theme.TextMuted, 8, false, RelayHolder)
+local RoomBox = PBox("ej. dragon4821", 0, 53, 150, 22, RelayHolder)
+local RoomGen = MakeBtn("GENERAR", UDim2.new(0, 52, 0, 22), UDim2.new(0, 154, 0, 53), Theme.BgCardAlt, Theme.GoldSoft, Theme.GoldBorder, RelayHolder)
+local RelayTest = MakeBtn("PROBAR", UDim2.new(0, 50, 0, 22), UDim2.new(0, 210, 0, 53), Theme.BgCardAlt, Theme.StormCyan, Theme.StormBlue, RelayHolder)
+local RelayHint = PLabel("Usa un código largo y difícil de adivinar: quien lo sepa puede mandar comandos.", 0, 80, 260, 22, Theme.TextMuted, 8, false, RelayHolder)
+
+local LocalHint = PLabel("Las dos cuentas comparten archivos en la carpeta DragonstormPair. Solo funciona con el mismo executor en la misma PC.", RX, 76, 260, 40, Theme.TextMuted, 8, false)
+
+-- Estado
+local StatusBox = Instance.new("Frame")
+StatusBox.Position = UDim2.new(0, 10, 0, 216)
+StatusBox.Size = UDim2.new(1, -20, 0, 60)
+StatusBox.BackgroundColor3 = Theme.BgCard
+StatusBox.BorderSizePixel = 0
+StatusBox.Parent = PairPanel
+Instance.new("UICorner", StatusBox).CornerRadius = UDim.new(0, 6)
+local StatusStroke = Instance.new("UIStroke", StatusBox)
+StatusStroke.Color = Theme.BorderNeutral
+local StatusText = PLabel("", 8, 5, 510, 52, Theme.TextSecondary, 9, false, StatusBox)
+
+local pickedName = nil
+local lastListKey = ""
+
+local function paintToggle(btn, on, col, colBg, colBorder)
+	if on then SetBtnColor(btn, colBg, col, nil, nil) else SetBtnColor(btn, Theme.BgCardAlt, Theme.TextMuted, nil, nil) end
+end
+
+local function rebuildList(force)
+	local P = _G.DS_PAIR
+	if not P then return end
+	local s = P.settings()
+	local names = P.others()
+	local key = table.concat(names, ",") .. "|" .. tostring(s.partner)
+	if key == lastListKey and not force then return end
+	lastListKey = key
+	for _, c in ipairs(ListFrame:GetChildren()) do
+		if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
+	end
+	if #names == 0 then
+		local e = Instance.new("TextLabel")
+		e.Size = UDim2.new(1, -4, 0, 20)
+		e.BackgroundTransparency = 1
+		e.Text = "No hay más jugadores en el servidor"
+		e.TextColor3 = Theme.TextMuted
+		e.Font = Enum.Font.Gotham
+		e.TextSize = 9
+		e.Parent = ListFrame
+	end
+	for _, n in ipairs(names) do
+		local sel = (s.partner == n)
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(1, 0, 0, 22)
+		b.BackgroundColor3 = sel and Theme.EmeraldBg or Theme.BgCardAlt
+		b.TextColor3 = sel and Theme.Emerald or Theme.TextPrimary
+		b.Text = (sel and "✔  " or "     ") .. n
+		b.Font = Enum.Font.GothamMedium
+		b.TextSize = 9
+		b.TextXAlignment = Enum.TextXAlignment.Left
+		b.AutoButtonColor = true
+		b.Parent = ListFrame
+		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+		b.MouseButton1Click:Connect(function()
+			local PP = _G.DS_PAIR
+			if PP then PP.configure({partner = n}) end
+			PairRefresh()
+			lastListKey = ""
+		end)
+	end
+end
+
+local function renderPair()
+	local P = _G.DS_PAIR
 	if not P then
-		FooterLabel.Text = "Divinity Hub • No pude cargar pareja.lua"
+		StatusText.Text = "Cargando pareja.lua..."
 		return
 	end
-	local m, h = P.get()
-	local cur, other = (which == "main") and m or h, (which == "main") and h or m
-	local list = P.players()
-	local pick
-	if which == "main" and not cur then
-		pick = plr.Name                      -- por defecto: esta cuenta
-	else
-		local idx = 0
-		for i, n in ipairs(list) do if n == cur then idx = i break end end
-		for step = 1, #list do
-			local n = list[(idx + step - 1) % #list + 1]
-			if n ~= other then pick = n break end
+	local s = P.settings()
+	paintToggle(RoleMain, s.role == "main", Theme.Gold, Theme.BgCardAlt)
+	if s.role == "main" then SetBtnColor(RoleMain, Color3.fromRGB(46, 36, 12), Theme.Gold, nil, nil) end
+	if s.role == "helper" then SetBtnColor(RoleHelp, Color3.fromRGB(10, 36, 52), Theme.StormCyan, nil, nil) else SetBtnColor(RoleHelp, Theme.BgCardAlt, Theme.TextMuted, nil, nil) end
+	if s.role ~= "main" then SetBtnColor(RoleMain, Theme.BgCardAlt, Theme.TextMuted, nil, nil) end
+
+	local relay = (s.mode == "relay")
+	if relay then SetBtnColor(ModeRelay, Theme.EmeraldBg, Theme.Emerald, nil, nil) else SetBtnColor(ModeRelay, Theme.BgCardAlt, Theme.TextMuted, nil, nil) end
+	if not relay then SetBtnColor(ModeLocal, Theme.EmeraldBg, Theme.Emerald, nil, nil) else SetBtnColor(ModeLocal, Theme.BgCardAlt, Theme.TextMuted, nil, nil) end
+	RelayHolder.Visible = relay
+	LocalHint.Visible = not relay
+
+	rebuildList(false)
+
+	local st = P.status()
+	local lines = {}
+	lines[#lines + 1] = string.format("Esta cuenta (%s): %s   |   Pareja: %s",
+		plr.Name, s.role == "main" and "PRINCIPAL" or (s.role == "helper" and "AYUDANTE" or "sin rol"), s.partner or "sin elegir")
+	if relay then
+		if not st.hasHttp then
+			lines[#lines + 1] = "Conexión: ✘ tu executor no tiene request/http_request, usa MISMA PC."
+		elseif not st.relayActive then
+			lines[#lines + 1] = "Conexión: falta la URL o el código de sala."
+		else
+			lines[#lines + 1] = "Conexión: internet (sala " .. tostring(s.room) .. ")" .. (st.err and ("  ✘ " .. tostring(st.err)) or "  ✔")
 		end
+	else
+		lines[#lines + 1] = st.hasFs and "Conexión: archivos locales ✔" or "Conexión: ✘ tu executor no tiene writefile/readfile, usa OTRA PC (internet)."
 	end
-	if not pick then return end
-	if which == "main" then P.set(pick, h) else P.set(m, pick) end
-	PairRefresh()
-	FooterLabel.Text = "Divinity Hub • Pareja guardada (misma PC y executor)"
+	if s.partner then
+		lines[#lines + 1] = string.format("Pareja: %s   |   Mismo servidor: %s",
+			st.online and "✔ conectada" or "✘ sin señal (¿corre el Hub en esa cuenta?)", st.sameServer and "sí" or "no")
+	else
+		lines[#lines + 1] = "Elige a tu pareja en la lista o escribe su nombre."
+	end
+	StatusText.Text = table.concat(lines, "\n")
 end
 
-PairMainBtn.MouseButton1Click:Connect(function() PairCycle("main") end)
-PairHelpBtn.MouseButton1Click:Connect(function() PairCycle("helper") end)
+local function pairSet(t)
+	local P = PairLoad()
+	if not P then FooterLabel.Text = "Divinity Hub • No pude cargar pareja.lua" return end
+	P.configure(t)
+	PairRefresh()
+	lastListKey = ""
+	renderPair()
+end
+
+RoleMain.MouseButton1Click:Connect(function() pairSet({role = "main"}) end)
+RoleHelp.MouseButton1Click:Connect(function() pairSet({role = "helper"}) end)
+ModeLocal.MouseButton1Click:Connect(function() pairSet({mode = "local"}) end)
+ModeRelay.MouseButton1Click:Connect(function() pairSet({mode = "relay"}) end)
+NameOk.MouseButton1Click:Connect(function()
+	local n = NameBox.Text:gsub("%s", "")
+	if n ~= "" then pairSet({partner = n}) end
+end)
+UrlBox.FocusLost:Connect(function() pairSet({relay = UrlBox.Text:gsub("%s", "")}) end)
+RoomBox.FocusLost:Connect(function() pairSet({room = RoomBox.Text:gsub("[^%w_%-]", "")}) end)
+RoomGen.MouseButton1Click:Connect(function()
+	local chars, out = "abcdefghjkmnpqrstuvwxyz23456789", "dragon"
+	for _ = 1, 10 do local i = math.random(1, #chars) out = out .. chars:sub(i, i) end
+	RoomBox.Text = out
+	pairSet({room = out})
+end)
+RelayTest.MouseButton1Click:Connect(function()
+	task.spawn(function()
+		local P = PairLoad()
+		if not P then return end
+		pairSet({relay = UrlBox.Text:gsub("%s", ""), room = RoomBox.Text:gsub("[^%w_%-]", "")})
+		RelayHint.Text = "Probando..."
+		local ok, msg = P.testRelay()
+		RelayHint.Text = (ok and "✔ " or "✘ ") .. tostring(msg)
+		RelayHint.TextColor3 = ok and Theme.Emerald or Theme.Crimson
+	end)
+end)
+
+local function setPairPanel(v)
+	if v then
+		local P = PairLoad()
+		if P then
+			local s = P.settings()
+			UrlBox.Text, RoomBox.Text = s.relay or "", s.room or ""
+		end
+		PairPanel.Visible = true
+		lastListKey = ""
+		renderPair()
+	else
+		PairPanel.Visible = false
+	end
+end
+
+PairBtn.MouseButton1Click:Connect(function() setPairPanel(not PairPanel.Visible) end)
+PCloseBtn.MouseButton1Click:Connect(function() setPairPanel(false) end)
+
+task.spawn(function()
+	while ScreenGui.Parent do
+		if PairPanel.Visible then pcall(renderPair) end
+		task.wait(1.5)
+	end
+end)
 
 -- carga pareja.lua y, si ESTA cuenta es el ayudante, arranca ayudante.lua sola
 task.spawn(function()
 	PairLoad()
-	local helperStarted = false
+	-- FIX: antes, si role() fallaba un instante, se marcaba helperStarted=false y en la siguiente
+	-- vuelta se descargaba y arrancaba OTRA copia de ayudante.lua. Ahora solo se arranca si no hay
+	-- ninguna copia viva (_G.AY_ALIVE) y como mucho una vez cada 20 s.
+	local lastStart = -100
 	while ScreenGui.Parent do
 		local P = _G.DS_PAIR
 		if P then
 			pcall(PairRefresh)
 			local okR, role = pcall(P.role)
-			if okR and role == "helper" then
-				if not helperStarted and _G.DS_CORE then
-					helperStarted = true
-					local okG, src = pcall(function() return game:HttpGet(BASE .. "ayudante.lua?t=" .. tostring(os.time())) end)
-					local fn = okG and type(src) == "string" and src:sub(1, 3) ~= "404" and loadstring(src)
-					if fn then pcall(fn) else warn("[Hub] no pude cargar ayudante.lua") end
-				end
-			else
-				helperStarted = false
+			if okR and role == "helper" and not _G.AY_ALIVE and _G.DS_CORE and os.clock() - lastStart > 20 then
+				lastStart = os.clock()
+				local okG, src = pcall(function() return game:HttpGet(BASE .. "ayudante.lua?t=" .. tostring(os.time())) end)
+				local fn = okG and type(src) == "string" and src:sub(1, 3) ~= "404" and loadstring(src)
+				if fn then pcall(fn) else warn("[Hub] no pude cargar ayudante.lua") end
 			end
 		end
 		task.wait(5)

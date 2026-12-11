@@ -827,10 +827,13 @@ local function orangeFlow(Pair, helper)
     local root = getRoot()
     if not root then return false, "sin personaje" end
     Core.unhover()
-    local seated = Pair.sitNear(root.Position)
-    if not seated then return false, "no encontré asiento de intercambio" end
+    local seated, seat = Pair.sitNear(root.Position, "P1")
+    if not seated then return false, "no pude sentarme en una mesa de intercambio (prueba _G.DS_PAIR.debugTables())" end
     root = getRoot() or root
-    local ok2, msg2 = Pair.call("trade_sit", {pos = Pair.vec(root.Position)}, 90)
+    -- FIX: se manda el asiento exacto y mi nombre, para que el ayudante se siente en ESA mesa
+    local ok2, msg2 = Pair.call("trade_sit", {
+        pos = Pair.vec(root.Position), seat = Pair.vec(seat.Position), partner = plr.Name,
+    }, 90)
     if not ok2 then return false, "el ayudante no se sentó: " .. tostring(msg2) end
 
     if Pair.TRADE and Pair.TRADE.run then
@@ -855,6 +858,7 @@ local function runPairBelt(belt)
     local ok, msg
     if belt == "Blue" then ok, msg = blueFlow(Pair) else ok, msg = orangeFlow(Pair, helper) end
     unseat()
+    if belt ~= "Blue" then pcall(Pair.call, "unsit", {}, 15) end   -- FIX: el ayudante también se levanta
     return ok, msg, false
 end
 

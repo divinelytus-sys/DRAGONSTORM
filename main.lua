@@ -651,6 +651,23 @@ task.spawn(function()
             continue
         end
 
+        -- FIX: si ESTA cuenta es el ayudante, main no debe farmear: sus módulos (hover/vuelo)
+        -- peleaban con ayudante.lua y lo sacaban del asiento o lo alejaban de la principal.
+        do
+            local P = _G.DS_PAIR
+            local okR, role = false, nil
+            if P then okR, role = pcall(P.role) end
+            if okR and role == "helper" and _G.AY_ALIVE then
+                if active then
+                    print("[Main] esta cuenta es el AYUDANTE: pauso el farmeo mientras ayudante.lua trabaja")
+                    stopAll()
+                    active = nil
+                end
+                task.wait(2)
+                continue
+            end
+        end
+
         local s, msg = state()
         local sleepFor = CFG.CHECK_EVERY
 

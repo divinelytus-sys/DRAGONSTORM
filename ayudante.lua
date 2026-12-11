@@ -4,7 +4,13 @@
 --   · Orange (Diplomacy): intercambio de Spin / Rocket
 -- Para parar: _G.AY_RUN = false
 
-if _G.AY_LOADED then _G.AY_RUN = false task.wait(0.5) end
+-- FIX: antes, al volver a cargar este archivo (el Hub lo recarga), el viejo hacía AY_RUN=false y
+-- el nuevo AY_RUN=true... y el VIEJO revivía también: dos copias atendiendo cada comando
+-- (volaba dos veces, se sentaba dos veces, tiraba dos frutas). Ahora cada copia tiene su número
+-- y solo la más nueva sigue viva.
+_G.AY_GEN = (_G.AY_GEN or 0) + 1
+local MY_GEN = _G.AY_GEN
+if _G.AY_LOADED then _G.AY_RUN = false task.wait(0.6) end
 _G.AY_LOADED = true
 _G.AY_RUN = true
 
@@ -21,7 +27,7 @@ if not (Pair and Core) then
 end
 if not Pair.fsOk then
     _G.AY_RUN = false
-    warn("[Ayudante] Tu executor no tiene writefile/readfile: el modo pareja no funciona")
+    warn("[Ayudante] Tu executor no tiene writefile ni request: el modo pareja no funciona")
     return
 end
 
@@ -35,7 +41,14 @@ plr.Idled:Connect(function()
     VUser:ClickButton2(Vector2.new())
 end)
 
-local function running() return _G.AY_RUN and Pair.role() == "helper" end
+-- FIX: si la lectura del estado falla un instante, role() daba nil y el ayudante se apagaba.
+-- Ahora solo se detiene si deja de ser ayudante por más de 10 s seguidos, o si pareja.lua se recargó.
+local lastHelperOk = os.clock()
+local function running()
+    if not _G.AY_RUN or _G.AY_GEN ~= MY_GEN or _G.DS_PAIR ~= Pair then return false end
+    if Pair.role() == "helper" then lastHelperOk = os.clock() return true end
+    return os.clock() - lastHelperOk < 10
+end
 
 local function getRoot()
     local c = plr.Character
@@ -97,8 +110,13 @@ function handlers.pickup_fruit(a)
     return true, "recogida"
 end
 
+function handlers.unsit()
+    return Pair.unsit(), "de pie"
+end
+
 -- Orange: preparar el intercambio (hacer espacio y decir qué fruta doy)
 function handlers.trade_prepare(a)
+    Pair.unsit()
     Pair.spyTrade(true)
     local give = Pair.tradeFruit()
     if a.receive and a.receive ~= give then
@@ -110,10 +128,20 @@ function handlers.trade_prepare(a)
 end
 
 -- Orange: sentarse en la mesa al lado de la principal
+-- FIX: antes volaba a la posición de la principal y buscaba CUALQUIER P2 libre (podía irse a otra
+-- mesa). Ahora usa el asiento exacto que le manda la principal (a.seat) y exige que la principal
+-- (a.partner) esté sentada en el otro lado de esa mesa.
 function handlers.trade_sit(a)
-    goNear(a.pos)
-    local ok = Pair.sitNear(Pair.toV3(a.pos))
-    return ok, ok and "sentado" or "no encontré asiento de intercambio"
+    local target = Pair.toV3(a.seat) or Pair.toV3(a.pos)
+    Pair.unsit()
+    goNear(a.seat or a.pos)
+    local ok = false
+    for _ = 1, 3 do
+        ok = Pair.sitNear(target, "P2", a.partner)
+        if ok then break end
+        task.wait(1)
+    end
+    return ok, ok and "sentado" or "no encontré el asiento junto a la principal (mira la consola del ayudante)"
 end
 
 -- Orange: hacer el intercambio (solo si Pair.TRADE.run está configurado)
@@ -123,6 +151,7 @@ function handlers.trade_do(a)
     return ok and res and true or false, ok and "hecho" or tostring(res)
 end
 
+_G.AY_ALIVE = MY_GEN
 Core.enable()
 print("[Ayudante] listo, esperando a la cuenta principal (" .. tostring((Pair.get())) .. ")")
 
@@ -130,5 +159,6 @@ task.spawn(function()
     local ok, err = pcall(Pair.serve, handlers, running)
     if not ok then warn("[Ayudante] ERROR: " .. tostring(err)) end
     Core.disable()
-    print("[Ayudante] detenido")
+    if _G.AY_ALIVE == MY_GEN then _G.AY_ALIVE = nil end
+    print("[Ayudante] detenido (copia " .. MY_GEN .. ")")
 end)

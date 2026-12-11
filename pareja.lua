@@ -1,14 +1,21 @@
 -- Dragonstorm | pareja: dos cuentas trabajando juntas (cinturones Orange y Blue)
--- IMPORTANTE: las dos cuentas deben correr en la MISMA PC y el MISMO executor,
--- porque se comunican con archivos (writefile/readfile) en la carpeta DragonstormPair.
 --
--- API para la UI:
---   _G.DS_PAIR.set("CuentaPrincipal", "CuentaAyudante")  -- guarda la pareja (las dos cuentas la ven)
---   _G.DS_PAIR.get()        -> principal, ayudante
---   _G.DS_PAIR.players()    -> nombres de jugadores en el servidor (para el dropdown)
---   _G.DS_PAIR.role()       -> "main", "helper" o nil (esta cuenta)
---   _G.DS_PAIR.online(name) -> true si esa cuenta tiene el script corriendo
---   _G.DS_PAIR.CFG          -> ajustes (frutas, almacén, etc.)
+-- COMUNICACIÓN (nuevo): cada cuenta guarda SOLO su propia configuración (rol + con quién va),
+-- así que ya no hace falta que las dos estén en la misma PC.
+--   · Modo "local": archivos en DragonstormPair/ (misma PC y mismo executor).
+--   · Modo "relay": las dos cuentas hablan por internet usando una base REST tipo Firebase
+--     Realtime Database (URL + código de sala que escoges en el panel). Sirve en PCs distintas.
+--   En los dos modos las cuentas deben estar en el MISMO servidor de Roblox para intercambiar.
+--
+-- API (la usa el panel):
+--   Pair.configure({role="main"|"helper", partner="Nombre", mode="local"|"relay", relay=url, room=codigo})
+--   Pair.settings()  -> copia de la configuración de ESTA cuenta
+--   Pair.get()       -> principal, ayudante (según el rol de esta cuenta)
+--   Pair.role()      -> "main", "helper" o nil
+--   Pair.others()    -> jugadores del servidor menos tú (para el selector)
+--   Pair.online(n)   -> true si esa cuenta tiene el script corriendo
+--   Pair.status()    -> tabla con estado de la conexión (para mostrar en el panel)
+--   Pair.testRelay() -> ok, mensaje
 
 local HttpService = game:GetService("HttpService")
 local Players     = game:GetService("Players")
@@ -23,76 +30,152 @@ if old and old.destroy then pcall(old.destroy) end
 local Pair = {}
 local CFG = {
     DIR       = "DragonstormPair",
-    -- solo estas frutas se usan para intercambiar / tirar (nombre del almacén)
     FRUITS    = {"Spin-Spin", "Rocket-Rocket"},
-    MAX_STACK = 1,    -- cuántas de la misma fruta caben en tu almacén (1 normal, +1 por cada pase "+1 Fruit Storage")
-    TIMEOUT   = 120,  -- seg máximos esperando al ayudante
-    BUY_FRUIT = true, -- si no hay fruta para tirar, compra Spin/Rocket al Blox Fruit Dealer (si está en stock)
-    -- Blue: girar fruta con el Blox Fruit Dealer Cousin (gacha). Necesita nivel 50 y Beli suficiente.
-    ROLL_WAIT = 8,    -- seg esperando a que aparezca la fruta física tras girar
-    -- Orange: qué fruta pone cada cuenta en el intercambio (nombre del almacén)
-    MAIN_GIVES   = "Rocket-Rocket",   -- la principal da Rocket
-    HELPER_GIVES = "Spin-Spin",       -- el ayudante da Spin (giro)
+    MAX_STACK = 1,
+    TIMEOUT   = 120,
+    BUY_FRUIT = true,
+    ROLL_WAIT = 8,
+    MAIN_GIVES   = "Rocket-Rocket",
+    HELPER_GIVES = "Spin-Spin",
 }
 Pair.CFG = CFG
 
--- ───────── archivos ─────────
-Pair.fsOk = type(writefile) == "function" and type(readfile) == "function"
+-- ───────── capacidades del executor ─────────
+local hasFs = type(writefile) == "function" and type(readfile) == "function"
     and type(isfile) == "function" and type(makefolder) == "function"
-if Pair.fsOk then pcall(function() if not isfolder or not isfolder(CFG.DIR) then makefolder(CFG.DIR) end end) end
+local httpFn = request or http_request or (syn and syn.request) or (http and http.request)
+Pair.hasFs, Pair.hasHttp = hasFs, httpFn ~= nil
+-- "ok" = hay alguna forma de comunicar las cuentas (archivos o internet)
+Pair.fsOk = hasFs or httpFn ~= nil
+if hasFs then pcall(function() if not isfolder or not isfolder(CFG.DIR) then makefolder(CFG.DIR) end end) end
 
-local function writeJson(path, tbl)
-    if not Pair.fsOk then return false end
-    return (pcall(function() writefile(path, HttpService:JSONEncode(tbl)) end))
+-- ───────── configuración de ESTA cuenta ─────────
+local SET_FILE = CFG.DIR .. "/local_" .. plr.Name .. ".json"
+local S = {role = nil, partner = nil, mode = "local", relay = "", room = ""}
+
+local function saveSettings()
+    _G.DS_PAIR_SET = {role = S.role, partner = S.partner, mode = S.mode, relay = S.relay, room = S.room}
+    if hasFs then pcall(function() writefile(SET_FILE, HttpService:JSONEncode(_G.DS_PAIR_SET)) end) end
 end
 
-local function readJson(path)
-    if not Pair.fsOk then return nil end
-    local ok, res = pcall(function()
-        if not isfile(path) then return nil end
-        return HttpService:JSONDecode(readfile(path))
-    end)
-    return ok and res or nil
+do
+    local src = _G.DS_PAIR_SET
+    if not src and hasFs then
+        local ok, res = pcall(function()
+            if isfile(SET_FILE) then return HttpService:JSONDecode(readfile(SET_FILE)) end
+        end)
+        if ok and type(res) == "table" then src = res end
+    end
+    if type(src) == "table" then
+        for _, k in ipairs({"role", "partner", "mode", "relay", "room"}) do
+            if src[k] ~= nil then S[k] = src[k] end
+        end
+    end
+    if not hasFs and S.mode == "local" and httpFn then S.mode = "relay" end
+end
+
+-- ───────── transporte: archivos o relay HTTP ─────────
+local lastErr = nil
+local function useRelay() return S.mode == "relay" and httpFn ~= nil and S.relay ~= "" and S.room ~= "" end
+
+local function relayUrl(name)
+    local base = tostring(S.relay):gsub("%s+", ""):gsub("/+$", "")
+    local room = tostring(S.room):gsub("[^%w_%-]", "")
+    return base .. "/dragonstorm/" .. room .. "/" .. name .. ".json"
+end
+
+local function http(method, url, body)
+    local ok, res = pcall(httpFn, {Url = url, Method = method, Headers = {["Content-Type"] = "application/json"}, Body = body})
+    if not ok or type(res) ~= "table" then return false, tostring(res) end
+    local code = tonumber(res.StatusCode) or 0
+    if res.Success or (code >= 200 and code < 300) then return true, res.Body end
+    return false, "HTTP " .. tostring(code)
+end
+
+local function writeJson(name, tbl)
+    if useRelay() then
+        local ok, err = http("PUT", relayUrl(name), HttpService:JSONEncode(tbl))
+        lastErr = (not ok) and err or nil
+        return ok
+    end
+    if not hasFs then return false end
+    return (pcall(function() writefile(CFG.DIR .. "/" .. name .. ".json", HttpService:JSONEncode(tbl)) end))
+end
+
+-- si una lectura falla un instante (JSON a medias / red), se usa la última buena (máx 10 s)
+local lastGood = {}
+local function readJson(name)
+    local key = (useRelay() and "r:" or "f:") .. name
+    local ok, res
+    if useRelay() then
+        local okH, body = http("GET", relayUrl(name))
+        if okH then
+            lastErr = nil
+            if body == nil or body == "null" or body == "" then ok, res = true, false
+            else ok, res = pcall(function() return HttpService:JSONDecode(body) end) end
+        else
+            lastErr = body
+            ok = false
+        end
+    elseif hasFs then
+        local path = CFG.DIR .. "/" .. name .. ".json"
+        ok, res = pcall(function()
+            if not isfile(path) then return false end
+            return HttpService:JSONDecode(readfile(path))
+        end)
+    else
+        return nil
+    end
+    if ok and type(res) == "table" then
+        lastGood[key] = {v = res, t = os.clock()}
+        return res
+    end
+    if ok and res == false then return nil end
+    local c = lastGood[key]
+    if c and os.clock() - c.t < 10 then return c.v end
+    return nil
 end
 
 local function appendText(path, line)
-    if not Pair.fsOk then return end
+    if not hasFs then return end
     pcall(function()
         if appendfile and isfile(path) then appendfile(path, line .. "\n")
         else writefile(path, ((isfile(path) and readfile(path)) or "") .. line .. "\n") end
     end)
 end
 
--- ───────── escoger cuentas (lo usa la UI) ─────────
-local cfgCache, cfgT = nil, -10
+-- ───────── escoger rol / pareja (lo usa el panel) ─────────
+function Pair.settings()
+    return {role = S.role, partner = S.partner, mode = S.mode, relay = S.relay, room = S.room}
+end
 
+function Pair.configure(t)
+    if type(t) ~= "table" then return end
+    for _, k in ipairs({"role", "partner", "mode", "relay", "room"}) do
+        if t[k] ~= nil then S[k] = (t[k] ~= "") and t[k] or nil end
+    end
+    if S.partner == plr.Name then S.partner = nil end
+    if S.mode ~= "relay" then S.mode = "local" end
+    S.relay, S.room = S.relay or "", S.room or ""
+    saveSettings()
+end
+
+-- compatibilidad con el set(principal, ayudante) de antes
 function Pair.set(mainName, helperName)
-    cfgCache = {main = mainName, helper = helperName}
-    cfgT = os.clock()
-    _G.DS_PAIR_CFG = cfgCache
-    writeJson(CFG.DIR .. "/config.json", cfgCache)
-    print(("[Pareja] principal: %s | ayudante: %s"):format(tostring(mainName), tostring(helperName)))
+    if mainName == plr.Name then Pair.configure({role = "main", partner = helperName or ""})
+    elseif helperName == plr.Name then Pair.configure({role = "helper", partner = mainName or ""}) end
 end
 
 function Pair.get()
-    if os.clock() - cfgT > 2 then
-        cfgT = os.clock()
-        cfgCache = readJson(CFG.DIR .. "/config.json") or _G.DS_PAIR_CFG or cfgCache
-    end
-    if cfgCache then return cfgCache.main, cfgCache.helper end
+    if S.role == "main" then return plr.Name, S.partner end
+    if S.role == "helper" then return S.partner, plr.Name end
 end
 
 function Pair.role()
-    local m, h = Pair.get()
-    if m and plr.Name == m then return "main" end
-    if h and plr.Name == h then return "helper" end
+    if S.role and S.partner then return S.role end
 end
 
-function Pair.partner()
-    local m, h = Pair.get()
-    if plr.Name == m then return h end
-    if plr.Name == h then return m end
-end
+function Pair.partner() return S.partner end
 
 function Pair.players()
     local list = {}
@@ -101,32 +184,78 @@ function Pair.players()
     return list
 end
 
--- ───────── estado de cada cuenta (un archivo por cuenta) ─────────
-local mine = {name = plr.Name}
-local function myPath(name) return CFG.DIR .. "/" .. name .. ".json" end
-
-local function publish()
-    local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
-    mine.t, mine.job, mine.place = os.time(), game.JobId, game.PlaceId
-    mine.pos = root and {root.Position.X, root.Position.Y, root.Position.Z} or nil
-    writeJson(myPath(plr.Name), mine)
+function Pair.others()
+    local list = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= plr then list[#list + 1] = p.Name end
+    end
+    table.sort(list)
+    return list
 end
 
-function Pair.state(name) return readJson(myPath(name)) end
+-- ───────── estado de cada cuenta ─────────
+local mine = {name = plr.Name}
+local publishing = false
 
+local function publish()
+    if publishing then return end
+    publishing = true
+    local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+    mine.t, mine.job, mine.place = os.time(), game.JobId, game.PlaceId
+    mine.beat = (mine.beat or 0) + 1
+    mine.pos = root and {root.Position.X, root.Position.Y, root.Position.Z} or nil
+    pcall(writeJson, plr.Name, mine)
+    publishing = false
+end
+
+function Pair.state(name) return readJson(name) end
+
+-- PCs distintas pueden tener la hora desfasada: se detecta "vivo" porque el latido (beat) cambia
+local seen = {}
 function Pair.online(name)
     local s = name and Pair.state(name)
-    return s ~= nil and type(s.t) == "number" and os.time() - s.t <= 15, s
+    if not s then return false end
+    local o = seen[name]
+    if not o then
+        o = {beat = s.beat, at = os.clock(), first = true}
+        seen[name] = o
+    elseif o.beat ~= s.beat then
+        o = {beat = s.beat, at = os.clock(), first = false}
+        seen[name] = o
+    end
+    if o.first then return math.abs(os.time() - (tonumber(s.t) or 0)) <= 120, s end
+    return os.clock() - o.at <= 15, s
 end
 
 function Pair.sameServer(name)
-    return Players:FindFirstChild(name) ~= nil
+    return name ~= nil and Players:FindFirstChild(name) ~= nil
+end
+
+function Pair.status()
+    local p = S.partner
+    local on = p and Pair.online(p) or false
+    return {
+        role = S.role, partner = p, mode = S.mode, relayActive = useRelay() and true or false,
+        online = on, sameServer = p and Pair.sameServer(p) or false, err = lastErr,
+        hasFs = hasFs, hasHttp = httpFn ~= nil,
+    }
+end
+
+function Pair.testRelay()
+    if not httpFn then return false, "tu executor no tiene request/http_request" end
+    if S.relay == "" or S.room == "" then return false, "falta la URL o el código de sala" end
+    local url = relayUrl("ping_" .. plr.Name)
+    local ok, err = http("PUT", url, HttpService:JSONEncode({t = os.time()}))
+    if not ok then return false, "no pude escribir: " .. tostring(err) end
+    local ok2, body = http("GET", url)
+    if not ok2 then return false, "no pude leer: " .. tostring(body) end
+    return true, "relay funcionando"
 end
 
 local alive = true
 task.spawn(function()
     while alive do
-        pcall(publish)
+        if S.role and S.partner then pcall(publish) end
         task.wait(2)
     end
 end)
@@ -134,13 +263,12 @@ end)
 -- ───────── mensajes: la principal manda, el ayudante responde ─────────
 local seq = 0
 
--- (principal) manda un comando y espera la respuesta del ayudante
 function Pair.call(cmd, args, timeout)
     local partner = Pair.partner()
     if not partner then return false, "no hay pareja escogida" end
     seq = seq + 1
     local id = tostring(os.time()) .. "-" .. seq
-    mine.cmd, mine.args, mine.id, mine.cmdT = cmd, args or {}, id, os.time()
+    mine.cmd, mine.args, mine.id = cmd, args or {}, id
     publish()
     local t0 = os.clock()
     while os.clock() - t0 < (timeout or CFG.TIMEOUT) do
@@ -157,7 +285,6 @@ function Pair.call(cmd, args, timeout)
     return false, "el ayudante no respondió a '" .. cmd .. "'"
 end
 
--- (ayudante) atiende comandos; handlers[cmd] = function(args) return ok, msg, data end
 function Pair.serve(handlers, running)
     handlers = handlers or {}
     if not handlers.ensure_fruit then
@@ -166,11 +293,17 @@ function Pair.serve(handlers, running)
             return ok, msg
         end
     end
+    -- un comando que ya estaba publicado al arrancar es viejo: se ignora (no depende de la hora)
     local last
+    do
+        local p = Pair.partner()
+        local s0 = p and Pair.state(p)
+        last = s0 and s0.id
+    end
     while running() do
         local partner = Pair.partner()
         local s = partner and Pair.state(partner)
-        if s and s.cmd and s.id and s.id ~= last and type(s.cmdT) == "number" and os.time() - s.cmdT < 90 then
+        if s and s.cmd and s.id and s.id ~= last then
             last = s.id
             print("[Pareja] comando: " .. s.cmd)
             local h = handlers[s.cmd]
@@ -525,50 +658,190 @@ function Pair.ensureFruit(storeName)
     return true, "conseguí " .. storeName
 end
 
--- mesas de intercambio: Model "TradeTable" con dos asientos "P1" y "P2"
-local function isSeat(s) return s and (s:IsA("Seat") or s:IsA("VehicleSeat")) end
-local function seatFree(s) return isSeat(s) and s.Occupant == nil and not s.Disabled end
+-- ───────── mesas de intercambio ─────────
+-- FIX: antes solo aceptaba un Model llamado EXACTO "TradeTable" con hijos directos "P1"/"P2".
+-- Ahora acepta cualquier Model cuyo nombre contenga "trade" y que tenga 2 asientos en sus
+-- descendientes (prefiere los llamados P1/P2). Usa Pair.debugTables() para ver qué encuentra.
+local function isSeat(s) return typeof(s) == "Instance" and (s:IsA("Seat") or s:IsA("VehicleSeat")) end
+local function seatFree(s) return isSeat(s) and s.Occupant == nil end
+local function occupantName(s)
+    local h = isSeat(s) and s.Occupant
+    return h and h.Parent and h.Parent.Name or nil
+end
 
-function Pair.tradeTables()
-    local list = {}
+local function seatsOf(model)
+    local p1, p2 = model:FindFirstChild("P1", true), model:FindFirstChild("P2", true)
+    if isSeat(p1) and isSeat(p2) then return p1, p2 end
+    -- P1/P2 pueden ser Models/Parts con el Seat adentro
+    local function inner(x) if not x then return nil end if isSeat(x) then return x end
+        for _, d in ipairs(x:GetDescendants()) do if isSeat(d) then return d end end end
+    p1, p2 = inner(p1), inner(p2)
+    if p1 and p2 and p1 ~= p2 then return p1, p2 end
+    local seats = {}
+    for _, d in ipairs(model:GetDescendants()) do if isSeat(d) then seats[#seats + 1] = d end end
+    if #seats >= 2 then return seats[1], seats[2] end
+end
+
+local tableCache, tableCacheT = {}, -100
+function Pair.tradeTables(force)
+    if not force and os.clock() - tableCacheT < 5 then
+        -- limpiar mesas que ya no existen (streaming)
+        local alive = {}
+        for _, t in ipairs(tableCache) do if t.p1.Parent and t.p2.Parent then alive[#alive + 1] = t end end
+        if #alive > 0 then return alive end
+    end
+    local list, seen = {}, {}
     for _, d in ipairs(workspace:GetDescendants()) do
-        if d.Name == "TradeTable" and d:IsA("Model") then
-            local p1, p2 = d:FindFirstChild("P1"), d:FindFirstChild("P2")
-            if isSeat(p1) and isSeat(p2) then list[#list + 1] = {model = d, p1 = p1, p2 = p2} end
+        if d:IsA("Model") and d.Name:lower():find("trade") and not seen[d] then
+            local p1, p2 = seatsOf(d)
+            if p1 and p2 then
+                seen[d] = true
+                list[#list + 1] = {model = d, p1 = p1, p2 = p2}
+            end
         end
     end
+    tableCache, tableCacheT = list, os.clock()
     return list
 end
 
--- compatibilidad: todos los asientos P1/P2
 function Pair.tradeSeats()
     local seats = {}
     for _, t in ipairs(Pair.tradeTables()) do seats[#seats + 1] = t.p1 seats[#seats + 1] = t.p2 end
     return seats
 end
 
--- se sienta en la mesa más cercana a "pos".
---   principal -> P1, y exige que P1 y P2 estén libres
---   ayudante  -> P2 de la mesa donde ya está sentada la principal (P1 ocupado, P2 libre)
-function Pair.sitNear(pos, which)
-    which = which or (Pair.role() == "helper" and "P2" or "P1")
-    local best, bd
-    for _, t in ipairs(Pair.tradeTables()) do
-        local seat = (which == "P2") and t.p2 or t.p1
-        local ok = seatFree(seat)
-        if which == "P1" then ok = ok and seatFree(t.p2) end   -- los 2 lugares libres
-        if ok then
-            local d = (seat.Position - pos).Magnitude
-            if not bd or d < bd then best, bd = seat, d end
-        end
+-- para depurar desde la consola: _G.DS_PAIR.debugTables()
+function Pair.debugTables()
+    local list = Pair.tradeTables(true)
+    print(("[Pareja] mesas encontradas: %d"):format(#list))
+    for i, t in ipairs(list) do
+        print(("  %d) %s | P1=%s (%s, Disabled=%s) | P2=%s (%s, Disabled=%s)"):format(i, t.model:GetFullName(),
+            t.p1.Name, tostring(occupantName(t.p1) or "libre"), tostring(t.p1.Disabled),
+            t.p2.Name, tostring(occupantName(t.p2) or "libre"), tostring(t.p2.Disabled)))
     end
-    if not best then return false end
+    return list
+end
+
+-- levantarse de cualquier asiento (si estás sentado, mover el root arrastra el asiento/soldadura)
+function Pair.unsit()
     local char = plr.Character
-    local hum, root = char and char:FindFirstChildOfClass("Humanoid"), char and char:FindFirstChild("HumanoidRootPart")
-    if not (hum and root) then return false end
-    if _G.DS_CORE then _G.DS_CORE.unhover() _G.DS_CORE.flyTo(best.CFrame * CFrame.new(0, 3, 0), 180) end
-    root.CFrame = best.CFrame * CFrame.new(0, 1.5, 0)
-    return waitFor(function() return hum.SeatPart == best end, 4) and true or false, best
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum or not hum.SeatPart then return true end
+    for _ = 1, 3 do
+        pcall(function()
+            local w = hum.SeatPart and hum.SeatPart:FindFirstChild("SeatWeld")
+            if w then w:Destroy() end
+            hum.Sit = false
+            hum.Jump = true
+        end)
+        if waitFor(function() return hum.SeatPart == nil end, 1.5) then break end
+    end
+    task.wait(0.3)
+    return hum.SeatPart == nil
+end
+
+-- sentarse en un asiento concreto (varios métodos, con reintentos)
+function Pair.sitOn(seat)
+    local char = plr.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not (hum and root and isSeat(seat)) then return false end
+    if hum.SeatPart == seat then return true end
+    Pair.unsit()
+    local Core = _G.DS_CORE
+    if Core then Core.unhover() end
+
+    -- 1) volar hasta encima del asiento (así también carga la zona si hay streaming)
+    if (root.Position - seat.Position).Magnitude > 10 and Core then
+        Core.flyTo(seat.CFrame * CFrame.new(0, 3, 0), 180)
+    end
+    for attempt = 1, 4 do
+        if not seatFree(seat) then
+            print("[Pareja] el asiento " .. seat:GetFullName() .. " lo ocupa " .. tostring(occupantName(seat)))
+            return false
+        end
+        root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") or root
+        root.AssemblyLinearVelocity = Vector3.zero
+        hum.Sit = false
+        -- 2) ponerse justo encima del asiento: el Seat sienta al tocarlo
+        root.CFrame = seat.CFrame * CFrame.new(0, 1.5 + (attempt - 1) * 0.5, 0)
+        -- 3) tocar el asiento a la fuerza (executor)
+        if firetouchinterest then
+            for _, part in ipairs({root, char:FindFirstChild("LowerTorso"), char:FindFirstChild("Torso")}) do
+                if part then pcall(function()
+                    firetouchinterest(part, seat, 0) task.wait() firetouchinterest(part, seat, 1)
+                end) end
+            end
+        end
+        -- 4) si la mesa usa ProximityPrompt / ClickDetector para sentarse
+        for _, d in ipairs(seat:GetDescendants()) do
+            if d:IsA("ProximityPrompt") and fireproximityprompt then
+                pcall(fireproximityprompt, d)
+            elseif d:IsA("ClickDetector") and fireclickdetector then
+                pcall(fireclickdetector, d)
+            end
+        end
+        -- 5) último recurso
+        if attempt >= 3 then pcall(function() seat:Sit(hum) end) end
+        if waitFor(function() return hum.SeatPart == seat end, 2) then
+            print("[Pareja] sentado en " .. seat:GetFullName())
+            return true
+        end
+        if hum.SeatPart and hum.SeatPart ~= seat then Pair.unsit() end
+    end
+    warn("[Pareja] no me pude sentar en " .. seat:GetFullName() .. " (Disabled=" .. tostring(seat.Disabled) .. ")")
+    return false
+end
+
+-- se sienta en la mesa más cercana a "pos".
+--   principal -> P1 de una mesa con P1 y P2 libres
+--   ayudante  -> P2 de la mesa donde está sentada la principal (P1 ocupado por partnerName)
+-- devuelve ok, seat
+function Pair.sitNear(pos, which, partnerName)
+    which = which or (Pair.role() == "helper" and "P2" or "P1")
+    if not pos then
+        local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+        pos = r and r.Position
+    end
+    if not pos then return false end
+    pcall(function() plr:RequestStreamAroundAsync(pos) end)
+
+    local function pick()
+        local best, bd
+        for _, t in ipairs(Pair.tradeTables(true)) do
+            local seat, other = t.p1, t.p2
+            if which == "P2" then seat, other = t.p2, t.p1 end
+            local ok
+            if which == "P1" then
+                ok = seatFree(seat) and seatFree(other)
+            else
+                local occ = occupantName(other)
+                ok = (occ ~= nil and (not partnerName or occ == partnerName) and seatFree(seat))
+                -- la principal pudo quedar en P2 por error: entonces me siento en P1
+                if not ok and partnerName and occupantName(seat) == partnerName and seatFree(other) then
+                    seat, ok = other, true
+                end
+            end
+            if ok then
+                local d = (seat.Position - pos).Magnitude
+                if not bd or d < bd then best, bd = seat, d end
+            end
+        end
+        return best
+    end
+
+    local best = pick()
+    if not best then
+        -- quizá aún no cargó (streaming): esperar un poco y volver a buscar
+        task.wait(1.5)
+        best = pick()
+    end
+    if not best then
+        warn(("[Pareja] no encontré asiento %s libre cerca (mesas vistas: %d). Prueba _G.DS_PAIR.debugTables()")
+            :format(which, #Pair.tradeTables(true)))
+        return false
+    end
+    return Pair.sitOn(best), best
 end
 
 function Pair.destroy()
@@ -578,6 +851,4 @@ function Pair.destroy()
 end
 
 _G.DS_PAIR = Pair
--- si la UI ya escogió las cuentas antes de cargar
-if _G.DS_PAIR_CFG and _G.DS_PAIR_CFG.main then Pair.set(_G.DS_PAIR_CFG.main, _G.DS_PAIR_CFG.helper) end
-print("[Pareja] listo" .. (Pair.fsOk and "" or " (SIN writefile: el modo pareja no funcionará)"))
+print("[Pareja] listo (modo " .. S.mode .. ")" .. (Pair.fsOk and "" or " (SIN writefile ni request: el modo pareja no funcionará)"))
