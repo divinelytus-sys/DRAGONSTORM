@@ -28,6 +28,11 @@ local CFG = {
     MAX_STACK = 1,    -- cuántas de la misma fruta caben en tu almacén (1 normal, +1 por cada pase "+1 Fruit Storage")
     TIMEOUT   = 120,  -- seg máximos esperando al ayudante
     BUY_FRUIT = true, -- si no hay fruta para tirar, compra Spin/Rocket al Blox Fruit Dealer (si está en stock)
+    -- Blue: girar fruta con el Blox Fruit Dealer Cousin (gacha). Necesita nivel 50 y Beli suficiente.
+    ROLL_WAIT = 8,    -- seg esperando a que aparezca la fruta física tras girar
+    -- Orange: qué fruta pone cada cuenta en el intercambio (nombre del almacén)
+    MAIN_GIVES   = "Rocket-Rocket",   -- la principal da Rocket
+    HELPER_GIVES = "Spin-Spin",       -- el ayudante da Spin (giro)
 }
 Pair.CFG = CFG
 
@@ -154,6 +159,13 @@ end
 
 -- (ayudante) atiende comandos; handlers[cmd] = function(args) return ok, msg, data end
 function Pair.serve(handlers, running)
+    handlers = handlers or {}
+    if not handlers.ensure_fruit then
+        handlers.ensure_fruit = function(args)
+            local ok, msg = Pair.ensureFruit(args and args.name)
+            return ok, msg
+        end
+    end
     local last
     while running() do
         local partner = Pair.partner()
@@ -408,6 +420,109 @@ function Pair.spyTrade(on)
         return orig(self, ...)
     end))
     print("[Pareja] registrando el intercambio en " .. logPath)
+end
+
+
+-- ───────── girar fruta (Blue) ─────────
+-- Si conoces otra forma de girar, llena Pair.ROLL.run = function() ... end (debe dejar la fruta en la mochila).
+Pair.ROLL = { run = nil }
+
+local function fruitTools()
+    local set = {}
+    for _, c in ipairs({plr.Character, plr.Backpack}) do
+        for _, t in ipairs(c and c:GetChildren() or {}) do
+            if t:IsA("Tool") and t.Name:find("Fruit") then set[t] = true end
+        end
+    end
+    return set
+end
+
+local function newFruit(before)
+    for t in pairs(fruitTools()) do
+        if not before[t] then return t end
+    end
+end
+
+local function storedTotal()
+    local n = 0
+    for _, c in pairs(Pair.stored()) do n = n + c end
+    return n
+end
+
+-- Gira una fruta y devuelve la Tool nueva (tirable). Si ya tengo una fruta tirable en la mochila, usa esa
+-- y no gasta Beli. Devuelve nil, motivo si no se pudo.
+function Pair.rollFruit()
+    local held = Pair.heldFruit()
+    if held and held.CanBeDropped then return held end
+    if held and not Pair.store(held) then
+        return nil, "tienes " .. held.Name .. " en la mochila, no se puede tirar ni guardar"
+    end
+
+    local before, storedBefore = fruitTools(), storedTotal()
+    local function result()
+        local nt = waitFor(function() return newFruit(before) end, CFG.ROLL_WAIT)
+        if nt then
+            if nt.CanBeDropped then return nt end
+            Pair.store(nt)
+            return nil, "la fruta que salió (" .. nt.Name .. ") no se puede tirar"
+        end
+        if storedTotal() > storedBefore then
+            return nil, "la fruta salió directo al almacén (no se puede tirar)"
+        end
+        return nil, "no salió ninguna fruta al girar (¿Beli insuficiente?)"
+    end
+
+    if Pair.ROLL.run then
+        local ok = pcall(Pair.ROLL.run)
+        if not ok then return nil, "Pair.ROLL.run falló" end
+        return result()
+    end
+
+    local box = "DLCBoxData"
+    pcall(function()
+        local Banner = require(RS:WaitForChild("Controllers"):WaitForChild("BannerClient"))
+        local item = Banner.TryGetBannerItemIfActiveAsync()
+        if item and item.BoxName then box = item.BoxName end
+    end)
+
+    -- Check devuelve (mis Beli, mi nivel, costo del giro)
+    local okC, money, level, cost = pcall(function() return CommF:InvokeServer("Cousin", "Check", box) end)
+    print("[Pareja] Cousin Check:", okC, money, level, cost)
+    if not okC then return nil, "el Cousin no respondió" end
+    if (level or 0) < 50 then return nil, "el Cousin pide nivel 50" end
+    if (money or 0) < (cost or math.huge) then
+        return nil, ("Beli insuficiente para girar (tienes %s, cuesta %s)"):format(tostring(money), tostring(cost))
+    end
+    if invoke("Cousin", "CheckTime", box) ~= true then return nil, "el Cousin está en cooldown" end
+
+    local res = invoke("Cousin", box)
+    print("[Pareja] girar fruta ->", ser(res))
+    if res ~= 1 then return nil, "el giro no se completó (respuesta " .. ser(res) .. ")" end
+    return result()
+end
+
+-- ───────── conseguir Spin / Rocket guardada (Orange) ─────────
+-- Si no tengo la fruta guardada: saca la física que tenga, o la compra al Blox Fruit Dealer, y la guarda.
+function Pair.ensureFruit(storeName)
+    if not storeName then return false, "sin nombre de fruta" end
+    if (Pair.stored()[storeName] or 0) >= 1 then return true, "ya tengo " .. storeName end
+
+    local tn = toolNameOf(storeName)
+    local t = Pair.heldFruit(tn)
+    if not t then
+        if not CFG.BUY_FRUIT then return false, "no tengo " .. storeName .. " (BUY_FRUIT = false)" end
+        local list, found = invoke("GetFruits", false), false
+        for _, f in ipairs(type(list) == "table" and list or {}) do
+            if f.Name == storeName and f.OnSale then found = true break end
+        end
+        if not found then return false, storeName .. " no está en stock en el Blox Fruit Dealer" end
+        invoke("PurchaseRawFruit", storeName)
+        t = waitFor(function() return Pair.heldFruit(tn) end, 6)
+        if not t then return false, "no pude comprar " .. storeName end
+    end
+    if not Pair.store(t) then return false, "no pude guardar " .. storeName .. " en el almacén" end
+    if (Pair.stored()[storeName] or 0) < 1 then return false, storeName .. " no quedó guardada" end
+    return true, "conseguí " .. storeName
 end
 
 -- mesas de intercambio: Model "TradeTable" con dos asientos "P1" y "P2"

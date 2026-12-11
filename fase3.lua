@@ -7,6 +7,12 @@
 if _G.DJ_LOADED then _G.DJ_RUN = false task.wait(0.3) end
 _G.DJ_LOADED = true
 _G.DJ_RUN = true
+-- token de esta carga: main recarga fase3 muchas veces; una copia vieja que seguía dentro de un
+-- InvokeServer/wait volvía a ver DJ_RUN = true y seguía corriendo junto a la nueva (dos loops
+-- peleando por hover/unhover/bring = el farmeo a puño se trababa).
+_G.DJ_GEN = (_G.DJ_GEN or 0) + 1
+local GEN = _G.DJ_GEN
+local function alive() return _G.DJ_RUN == true and _G.DJ_GEN == GEN end
 
 local CFG = {
     TOOL        = "Dragon Talon",
@@ -27,8 +33,8 @@ local CFG = {
     CHOC_COUNT  = 4,
     CHOC_RANGE  = 150,
     POLL        = 3,
-    RECHECK     = 900,  -- seguro: s farmeando lejos antes de volver a leer el progreso (normalmente vuelve solo al llegar a la meta por kills contadas)
-    RECHECK_SEA = 420,  -- igual, solo para Green (no tiene kills que contar)
+    RECHECK     = 7200, -- red de seguridad (s): normalmente vuelve solo al llegar a la meta por kills contadas
+    RECHECK_SEA = 7200, -- igual (Green no tiene kills que contar: baja este valor si quieres que revise antes)
     NO_RENDER   = false,
     SEA_SPOT    = Vector3.new(-32975.9921875, 0, 25963.7109375), -- Rough Sea
     ELITE_NAMES = {["Deandre"] = true, ["Urban"] = true, ["Diablo"] = true},
@@ -94,7 +100,7 @@ local function nearTrainer()
 end
 
 local function goTrainer()
-    Core.goTrainer(function() return not _G.DJ_RUN end)
+    Core.goTrainer(function() return not alive() end)
 end
 
 -- estado compartido del loop (antes `mode` se declaraba DESPUÉS de farmStep, así que dentro
@@ -210,6 +216,30 @@ end
 local target
 local attacking = false
 
+-- cuenta TODOS los mobs buscados que mueren dentro del alcance de tus golpes (con bring pegas a
+-- varios a la vez y la misión los cuenta todos). Cada mob se engancha una sola vez.
+local tracked = setmetatable({}, {__mode = "k"})
+local function trackKills(root)
+    local folder = workspace:FindFirstChild("Enemies")
+    if not folder then return end
+    for _, e in ipairs(folder:GetChildren()) do
+        if not tracked[e] and isWanted(e.Name) then
+            local h, r = e:FindFirstChild("Humanoid"), e:FindFirstChild("HumanoidRootPart")
+            if h and r and h.Health > 0 and (r.Position - root.Position).Magnitude <= Core.REACH then
+                tracked[e] = true
+                local conn
+                conn = h.Died:Connect(function()
+                    if conn then conn:Disconnect() end
+                    local rr, me = e:FindFirstChild("HumanoidRootPart"), getRoot()
+                    if rr and me and (rr.Position - me.Position).Magnitude <= Core.REACH + 15 then
+                        kills = kills + 1
+                    end
+                end)
+            end
+        end
+    end
+end
+
 local function isAlive(e)
     local h = e and e.Parent and e:FindFirstChild("Humanoid")
     local r = e and e.Parent and e:FindFirstChild("HumanoidRootPart")
@@ -236,7 +266,7 @@ local function farmStep()
         if pos then
             if (root.Position - pos).Magnitude > 80 then
                 Core.flyTo(CFrame.new(pos + Vector3.new(0, CFG.HEIGHT, 0)), CFG.TRAVEL_SPEED,
-                    function() return not _G.DJ_RUN or nearest(root) ~= nil end)
+                    function() return not alive() or nearest(root) ~= nil end)
             elseif #spawnList > 1 then
                 spawnIdx = spawnIdx % #spawnList + 1
                 task.wait(0.4)
@@ -249,7 +279,7 @@ local function farmStep()
         char = plr.Character
         hum  = char and char:FindFirstChildOfClass("Humanoid")
         root = getRoot()
-        if not (hum and root) or hum.Health <= 0 or not _G.DJ_RUN or mode ~= "farm" then break end
+        if not (hum and root) or hum.Health <= 0 or not alive() or mode ~= "farm" then break end
         if not char:FindFirstChild(CFG.TOOL) then break end
         if not isAlive(target) then break end
 
@@ -260,7 +290,7 @@ local function farmStep()
             attacking = false
             Core.unhover()
             Core.flyTo(tr.CFrame * CFrame.new(0, CFG.HEIGHT, 0), CFG.SPEED,
-                function() return not _G.DJ_RUN or mode ~= "farm" or not isAlive(target) end)
+                function() return not alive() or mode ~= "farm" or not isAlive(target) end)
         else
             if CFG.BRING then
                 Core.bring(target, CFG.BRING_COUNT, CFG.BRING_RANGE)
@@ -268,14 +298,11 @@ local function farmStep()
             Core.hover(tr, CFG.HEIGHT)
             Core.buso()
             attacking = true
+            trackKills(root)
         end
         task.wait(0.08)
-    until not _G.DJ_RUN or mode ~= "farm" or not isAlive(target)
+    until not alive() or mode ~= "farm" or not isAlive(target)
 
-    if target then
-        local h = target:FindFirstChild("Humanoid")
-        if (not target.Parent) or (h and h.Health <= 0) then kills = kills + 1 end
-    end
     attacking = false
     Core.unhover()
     target = nil
@@ -287,7 +314,7 @@ end
 -- ignorar eventos atascados, y Leviathan con huida si baja la vida.
 
 local function ensureBoat()
-    return Core.prepareBoat(function() return not _G.DJ_RUN end)
+    return Core.prepareBoat(function() return not alive() end)
 end
 
 local function roughSeaPoint(boat)
@@ -469,7 +496,7 @@ local function engage(tgt, part, skill, height)
     local standPos = part.Position + Vector3.new(0, height, 0)
     if (root.Position - standPos).Magnitude > 40 then
         Core.unhover()
-        Core.flyTo(CFrame.new(standPos), CFG.SPEED, function() return not _G.DJ_RUN or not seaAlive(tgt) end)
+        Core.flyTo(CFrame.new(standPos), CFG.SPEED, function() return not alive() or not seaAlive(tgt) end)
         return
     end
     local th = tgt:FindFirstChildOfClass("Humanoid")
@@ -517,7 +544,7 @@ local function levStep(model)
             Core.unhover()
             if fleeY and root.Position.Y < fleeY - 30 then
                 Core.flyTo(CFrame.new(root.Position.X, fleeY, root.Position.Z), CFG.SPEED,
-                    function() return not _G.DJ_RUN end)
+                    function() return not alive() end)
             end
             task.wait(0.2)
             return
@@ -569,7 +596,7 @@ local function seaStep(kind)
             if not boat then return end
             seaBoatRef = boat
             Core.moveBoatTo(boat, part.Position, 350,
-                function() return not _G.DJ_RUN or not seaAlive(tgt) end, 350)
+                function() return not alive() or not seaAlive(tgt) end, 350)
             return
         end
 
@@ -594,7 +621,7 @@ local function seaStep(kind)
     local dest = roughSeaPoint(boat)
     if dest and (boat.VehicleSeat.Position - dest).Magnitude > 300 then
         Core.moveBoatTo(boat, dest, 350,
-            function() return not _G.DJ_RUN or eventNear(kind) end, 300)
+            function() return not alive() or eventNear(kind) end, 300)
     else
         task.wait(0.5)
     end
@@ -628,7 +655,7 @@ local function greenStep()
     if not boat then return end
     local dest = roughSeaPoint(boat)
     if dest and (boat.VehicleSeat.Position - dest).Magnitude > 300 then
-        Core.moveBoatTo(boat, dest, 350, function() return not _G.DJ_RUN end, 300)
+        Core.moveBoatTo(boat, dest, 350, function() return not alive() end, 300)
     else
         task.wait(1)
     end
@@ -664,7 +691,7 @@ local function purpleStep()
 
     local tr = best:FindFirstChild("HumanoidRootPart")
     if (root.Position - tr.Position).Magnitude > 60 then
-        Core.flyTo(tr.CFrame * CFrame.new(0, CFG.HEIGHT, 0), CFG.SPEED, function() return not _G.DJ_RUN end)
+        Core.flyTo(tr.CFrame * CFrame.new(0, CFG.HEIGHT, 0), CFG.SPEED, function() return not alive() end)
         return
     end
     Core.bring(best, CFG.BRING_COUNT, CFG.BRING_RANGE)
@@ -675,7 +702,7 @@ end
 
 -- ───────── golpes ─────────
 task.spawn(function()
-    while _G.DJ_RUN do
+    while alive() do
         if attacking then
             if not Core.punch() then VUser:ClickButton1(Vector2.new()) end
         end
@@ -694,6 +721,7 @@ local noQuestTries = 0
 local function dump(v) return Core.dump and Core.dump(v) or tostring(v) end
 
 local function stop(msg, blocked)
+    if _G.DJ_GEN ~= GEN then return end   -- copia vieja: no apagar a la nueva
     _G.DJ_RUN = false
     if blocked then _G.DS_DOJO_BLOCKED = msg end
     warn("[Dojo] " .. msg)
@@ -710,7 +738,7 @@ local function pairReady()
     local _, helper = Pair.get()
     if not helper then return nil, "no hay ayudante escogido" end
     local t0 = os.clock()
-    while _G.DJ_RUN and os.clock() - t0 < 90 do
+    while alive() and os.clock() - t0 < 90 do
         local on = Pair.online(helper)
         if on and Pair.sameServer(helper) then return Pair, helper end
         task.wait(2)
@@ -718,8 +746,8 @@ local function pairReady()
     return nil, "el ayudante (" .. tostring(helper) .. ") no está en mi servidor (corre ayudante.lua en esa cuenta)"
 end
 
--- Blue: el ayudante tira una fruta, yo la agarro y se la devuelvo
-local function blueFlow(Pair)
+-- Blue (método anterior, respaldo): el ayudante tira una fruta, yo la agarro y se la devuelvo
+local function blueFlowHelperDrops(Pair)
     local root = getRoot()
     if not root then return false, "sin personaje" end
     Core.unhover()
@@ -736,16 +764,63 @@ local function blueFlow(Pair)
     return true
 end
 
+-- Blue: giro una fruta, se la tiro al ayudante (la recoge) y él me la devuelve (la tira y yo la recojo)
+local function blueFlow(Pair)
+    local root = getRoot()
+    if not root then return false, "sin personaje" end
+    Core.unhover()
+
+    if not Pair.rollFruit then return blueFlowHelperDrops(Pair) end
+    local tool, why = Pair.rollFruit()
+    if not tool then
+        warn("[Dojo] Blue: no pude girar fruta (" .. tostring(why) .. "), uso el método anterior (el ayudante tira primero)")
+        return blueFlowHelperDrops(Pair)
+    end
+
+    local name = tool.Name
+    print("[Dojo] Blue: fruta lista: " .. name .. ", se la tiro al ayudante")
+    if not Pair.drop(tool) then return false, "no pude tirar " .. name end
+
+    root = getRoot() or root
+    local pos = root.Position
+    local ok, msg = Pair.call("pickup_fruit", {pos = Pair.vec(pos), name = name}, 60)
+    if not ok then
+        Pair.pickup(name, pos, 15)      -- recuperar mi fruta del suelo
+        return false, "el ayudante no recogió " .. name .. ": " .. tostring(msg)
+    end
+
+    -- el ayudante me la devuelve
+    root = getRoot() or root
+    local ok2, msg2, data = Pair.call("drop_fruit", {pos = Pair.vec(root.Position)}, 90)
+    if not ok2 then return false, "el ayudante no pudo devolver " .. name .. ": " .. tostring(msg2) end
+    local back = (data and data.name) or name
+    if back ~= name then
+        warn("[Dojo] Blue: el ayudante devolvió " .. tostring(back) .. " en vez de " .. name)
+    end
+    if not Pair.pickup(back, root.Position, 25) then return false, "no pude recoger " .. tostring(back) end
+    print("[Dojo] Blue: recuperé " .. tostring(back))
+    return true
+end
+
 -- Orange: Spin <-> Rocket en la mesa de intercambio
 local function orangeFlow(Pair, helper)
     Pair.spyTrade(true)   -- deja log en DragonstormPair/trade_log_<cuenta>.txt
-    local give = Pair.tradeFruit()
-    if not give then return false, "no tengo Spin ni Rocket guardada para intercambiar" end
+    local CF = Pair.CFG
+    local give, theirs = CF.MAIN_GIVES, CF.HELPER_GIVES   -- yo: Rocket, ayudante: Spin (giro)
+
+    -- si alguna cuenta no tiene su fruta guardada, la consigue (saca la física o la compra) y la guarda
+    local okG, msgG = Pair.ensureFruit(give)
+    if not okG then return false, "no pude conseguir " .. give .. ": " .. tostring(msgG) end
+    local okH, msgH = Pair.call("ensure_fruit", {name = theirs}, 90)
+    if not okH then return false, "el ayudante no pudo conseguir " .. theirs .. ": " .. tostring(msgH) end
+
     local ok, msg, data = Pair.call("trade_prepare", {receive = give}, 120)
     if not ok then return false, "ayudante no se preparó: " .. tostring(msg) end
-    local theirs = data and data.give
-    if not theirs then return false, "el ayudante no tiene Spin ni Rocket guardada" end
-    if theirs == give then return false, "las dos cuentas tienen " .. give .. " (hace falta una Spin y otra Rocket)" end
+    if data and data.give and data.give ~= theirs then
+        warn("[Dojo] Orange: el ayudante ofrece " .. tostring(data.give) .. " en vez de " .. theirs)
+        theirs = data.give
+    end
+    if theirs == give then return false, "las dos cuentas ofrecen " .. give .. " (hace falta una Spin y otra Rocket)" end
     local freed, why = Pair.freeSlot(theirs)
     if not freed then return false, tostring(why) end
 
@@ -766,7 +841,7 @@ local function orangeFlow(Pair, helper)
     print(("[Dojo] Orange: los dos sentados. Haz el intercambio a mano (%s <-> %s); espero %d s")
         :format(give, theirs, CFG.TRADE_WAIT))
     local t0 = os.clock()
-    while _G.DJ_RUN and os.clock() - t0 < CFG.TRADE_WAIT do
+    while alive() and os.clock() - t0 < CFG.TRADE_WAIT do
         if Pair.tradeFruit() == theirs then break end   -- ya me llegó la otra fruta
         task.wait(2)
     end
@@ -918,7 +993,7 @@ end
 
 task.spawn(function()
     local ok, err = xpcall(function()
-        while _G.DJ_RUN do
+        while alive() do
             if mode == "quest" then
                 questStep()
                 task.wait(0.5)
