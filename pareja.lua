@@ -410,29 +410,42 @@ function Pair.spyTrade(on)
     print("[Pareja] registrando el intercambio en " .. logPath)
 end
 
--- busca asientos de mesas de intercambio cerca (modelos con "trade" en el nombre)
-function Pair.tradeSeats(near)
-    local seats = {}
+-- mesas de intercambio: Model "TradeTable" con dos asientos "P1" y "P2"
+local function isSeat(s) return s and (s:IsA("Seat") or s:IsA("VehicleSeat")) end
+local function seatFree(s) return isSeat(s) and s.Occupant == nil and not s.Disabled end
+
+function Pair.tradeTables()
+    local list = {}
     for _, d in ipairs(workspace:GetDescendants()) do
-        if d:IsA("Seat") then
-            local a, isTrade = d.Parent, false
-            for _ = 1, 4 do
-                if not a then break end
-                if a.Name:lower():find("trade") then isTrade = true break end
-                a = a.Parent
-            end
-            if isTrade and (not near or (d.Position - near).Magnitude < 3000) then seats[#seats + 1] = d end
+        if d.Name == "TradeTable" and d:IsA("Model") then
+            local p1, p2 = d:FindFirstChild("P1"), d:FindFirstChild("P2")
+            if isSeat(p1) and isSeat(p2) then list[#list + 1] = {model = d, p1 = p1, p2 = p2} end
         end
     end
+    return list
+end
+
+-- compatibilidad: todos los asientos P1/P2
+function Pair.tradeSeats()
+    local seats = {}
+    for _, t in ipairs(Pair.tradeTables()) do seats[#seats + 1] = t.p1 seats[#seats + 1] = t.p2 end
     return seats
 end
 
--- se sienta en el asiento más cercano a "pos"
-function Pair.sitNear(pos)
+-- se sienta en la mesa más cercana a "pos".
+--   principal -> P1, y exige que P1 y P2 estén libres
+--   ayudante  -> P2 de la mesa donde ya está sentada la principal (P1 ocupado, P2 libre)
+function Pair.sitNear(pos, which)
+    which = which or (Pair.role() == "helper" and "P2" or "P1")
     local best, bd
-    for _, s in ipairs(Pair.tradeSeats()) do
-        local d = (s.Position - pos).Magnitude
-        if not bd or d < bd then best, bd = s, d end
+    for _, t in ipairs(Pair.tradeTables()) do
+        local seat = (which == "P2") and t.p2 or t.p1
+        local ok = seatFree(seat)
+        if which == "P1" then ok = ok and seatFree(t.p2) end   -- los 2 lugares libres
+        if ok then
+            local d = (seat.Position - pos).Magnitude
+            if not bd or d < bd then best, bd = seat, d end
+        end
     end
     if not best then return false end
     local char = plr.Character

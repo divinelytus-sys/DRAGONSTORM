@@ -355,7 +355,20 @@ local function state()
             ("Prueba Black: completa el evento Prehistoric y recoge 3 huesos nuevos (tienes %d)..."):format(bones())
     end
 
-    -- 7c) quests manuales del Dojo (también van ANTES de Embers/Magnet)
+    -- 7c) Orange / Blue: con la cuenta ayudante lista, fase3 los hace solo (pareja.lua + ayudante.lua)
+    if (target == "Orange" or target == "Blue") and not _G.DS_DOJO_BLOCKED then
+        if not _G.DS_PAIR then pcall(run, "pareja") end
+        local P = _G.DS_PAIR
+        local okP, role, helper = pcall(function()
+            local _, h = P.get()
+            return P.role(), h
+        end)
+        if okP and P and P.fsOk and role == "main" and helper and P.online(helper) then
+            return "fase3", ("Dojo %s con la cuenta ayudante (%s)..."):format(target, tostring(helper))
+        end
+    end
+
+    -- quests manuales del Dojo (también van ANTES de Embers/Magnet)
     if target == "Orange" then
         return "manual_belt",
             "Dojo Belt Orange (Diplomacy): haz un intercambio con otro jugador (pareja.lua/ayudante.lua o a mano). main lo reclama solo al completarse."
@@ -550,6 +563,75 @@ do
         warn("[Main] Sube el core.lua nuevo al repo (rama main) y vuelve a ejecutar main.lua.")
         _G.DS_MAIN = false
         return
+    end
+end
+-- ───────── memoria de la quest del Dojo ─────────
+-- Lejos del trainer el servidor responde "sin quest". Se guarda la última lectura real
+-- (en _G y en un archivo, por si hay teleport / reinicio) y se sigue usando hasta que:
+--   * se reclama el cinturón, o
+--   * cerca del trainer el servidor dice "sin quest" 3 veces seguidas.
+local MEM_FILE = "DS_dojo_mem_" .. plr.Name .. ".json"
+local function memLoad()
+    if _G.DS_QUEST_MEM ~= nil then return _G.DS_QUEST_MEM or nil end
+    local ok, res = pcall(function()
+        if type(isfile) == "function" and isfile(MEM_FILE) then
+            return game:GetService("HttpService"):JSONDecode(readfile(MEM_FILE))
+        end
+    end)
+    local m = (ok and type(res) == "table" and res.belt) and res or nil
+    _G.DS_QUEST_MEM = m or false
+    return m
+end
+local function memSave(m)
+    _G.DS_QUEST_MEM = m or false
+    pcall(function()
+        if type(writefile) ~= "function" then return end
+        if m then
+            writefile(MEM_FILE, game:GetService("HttpService"):JSONEncode(m))
+        elseif type(isfile) == "function" and isfile(MEM_FILE) and type(delfile) == "function" then
+            delfile(MEM_FILE)
+        end
+    end)
+end
+
+do
+    local C = _G.DS_CORE
+    if C and not C._qmemWrapped then
+        C._qmemWrapped = true
+        local origQuest, origClaim = C.dojoQuest, C.claimDojo
+        local noneReads = 0
+        C.dojoQuest = function(...)
+            local q = origQuest(...)
+            local mem = memLoad()
+            -- ya tienes ese cinturón (o uno mayor): la quest quedó atrás
+            if mem and _G.DS_BELT_OWNED and C.beltRank(_G.DS_BELT_OWNED) >= C.beltRank(mem.belt) then
+                memSave(nil) mem = nil
+            end
+            if q and q.target then
+                noneReads = 0
+                if q.live == true or (q.live == nil and not q.far) then   -- lectura real: guardar
+                    if not mem or mem.belt ~= q.target or mem.progress ~= q.progress or mem.goal ~= q.goal then
+                        memSave({belt = q.target, goal = q.goal, progress = q.progress, t = os.time()})
+                    end
+                end
+                return q
+            end
+            if not mem then return q end
+            local near = false
+            pcall(function() near = C.nearTrainer(40) end)
+            if near and not (q and q.failed) then
+                noneReads = noneReads + 1
+                if noneReads >= 3 then noneReads = 0 memSave(nil) return q end   -- confirmado: sin quest
+            end
+            -- lejos (o lectura dudosa): seguir con la quest recordada
+            return {target = mem.belt, progress = mem.progress, goal = mem.goal, far = true, live = false,
+                memT = mem.t, owned = C.BELT_PREV and C.BELT_PREV[mem.belt], raw = q and q.raw}
+        end
+        C.claimDojo = function(...)
+            local ok = origClaim(...)
+            if ok then noneReads = 0 memSave(nil) end
+            return ok
+        end
     end
 end
 task.wait(0.4)

@@ -1368,7 +1368,11 @@ DojoLine.TextYAlignment = Enum.TextYAlignment.Top
 DojoLine.Parent = RightCard
 
 local RefreshBtn = MakeBtn("REFRESCAR DATOS", UDim2.new(1, -14, 0, 22), UDim2.new(0, 7, 0, 92),  Theme.BgCardAlt, Theme.GoldSoft, Theme.GoldBorder, RightCard)
-local MarineNowBtn = MakeBtn("FORZAR MARINES", UDim2.new(1, -14, 0, 20), UDim2.new(0, 7, 0, 117), Theme.EmeraldBg, Theme.Emerald, Theme.EmeraldBorder, RightCard)
+-- Pareja Orange/Blue (en este hueco estaba "FORZAR MARINES", que repetía el botón MARINES de arriba)
+local PairMainBtn = MakeBtn("PRINC: –", UDim2.new(0.5, -10, 0, 20), UDim2.new(0, 7, 0, 117), Theme.BgCardAlt, Theme.GoldSoft, Theme.GoldBorder, RightCard)
+local PairHelpBtn = MakeBtn("AYUD: –",  UDim2.new(0.5, -10, 0, 20), UDim2.new(0.5, 3, 0, 117), Theme.BgCardAlt, Theme.StormCyan, Theme.StormBlue, RightCard)
+PairMainBtn.TextTruncate = Enum.TextTruncate.AtEnd
+PairHelpBtn.TextTruncate = Enum.TextTruncate.AtEnd
 
 -- Stats en tiempo real
 local LvlCard  = MakeCard(UDim2.new(0, 176, 0, 46), UDim2.new(0, 9, 0, 216),   Theme.StormCyan,   Theme.BgCard, Color3.fromRGB(16, 25, 42), Color3.fromRGB(12, 16, 28))
@@ -1443,6 +1447,42 @@ local Cached = {
 	hasDragonstorm = false,
 }
 
+-- ───────── memoria de la quest del Dojo ─────────
+-- Lejos del trainer el servidor responde "sin quest". Se guarda la última lectura real
+-- (en _G y en un archivo, por si hay teleport / reinicio) y se sigue usando hasta que:
+--   * se reclama el cinturón, o
+--   * cerca del trainer el servidor dice "sin quest" 3 veces seguidas.
+local MEM_FILE = "DS_dojo_mem_" .. plr.Name .. ".json"
+local function memLoad()
+    if _G.DS_QUEST_MEM ~= nil then return _G.DS_QUEST_MEM or nil end
+    local ok, res = pcall(function()
+        if type(isfile) == "function" and isfile(MEM_FILE) then
+            return HttpSvc:JSONDecode(readfile(MEM_FILE))
+        end
+    end)
+    local m = (ok and type(res) == "table" and res.belt) and res or nil
+    _G.DS_QUEST_MEM = m or false
+    return m
+end
+local function memSave(m)
+    _G.DS_QUEST_MEM = m or false
+    pcall(function()
+        if type(writefile) ~= "function" then return end
+        if m then
+            writefile(MEM_FILE, HttpSvc:JSONEncode(m))
+        elseif type(isfile) == "function" and isfile(MEM_FILE) and type(delfile) == "function" then
+            delfile(MEM_FILE)
+        end
+    end)
+end
+
+local DOJO_TRAINER_POS = Vector3.new(5868.45, 1207.78, 870.82)
+local hubNoneReads = 0
+local function hubNearTrainer()
+	local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+	return root ~= nil and (root.Position - DOJO_TRAINER_POS).Magnitude < 60
+end
+
 local function UpdateCachedData(force)
 	if force then
 		pcall(function() Core.inventory(true) end)
@@ -1461,10 +1501,33 @@ local function UpdateCachedData(force)
 			or (plr:FindFirstChild("Backpack") and (plr.Backpack:FindFirstChild("Dragonstorm") or plr.Backpack:FindFirstChild("Dragon Storm")) ~= nil)
 			or (Core.findItem("dragonstorm") ~= nil or Core.findItem("dragon storm") ~= nil)
 		local dq = Core.dojoQuest()
+		local mem = memLoad()
+		if mem and Cached.belt and Core.beltRank(Cached.belt) >= Core.beltRank(mem.belt) then
+			memSave(nil) mem = nil   -- ya tienes ese cinturón: quest terminada
+		end
+		Cached.dojoFar = false
 		if dq and dq.target then
 			Cached.dojoTarget = dq.target
 			Cached.dojoProg   = dq.progress or 0
 			Cached.dojoGoal   = dq.goal or 0
+			hubNoneReads = 0
+			if not mem or mem.belt ~= dq.target or mem.progress ~= Cached.dojoProg or mem.goal ~= Cached.dojoGoal then
+				memSave({belt = dq.target, goal = Cached.dojoGoal, progress = Cached.dojoProg, t = os.time()})
+			end
+		elseif mem then
+			-- lejos del trainer el servidor no responde: se muestra la quest recordada
+			if hubNearTrainer() then
+				hubNoneReads = hubNoneReads + 1
+				if hubNoneReads >= 3 then memSave(nil) mem = nil end
+			end
+			if mem then
+				Cached.dojoTarget = mem.belt
+				Cached.dojoProg   = mem.progress or 0
+				Cached.dojoGoal   = mem.goal or 0
+				Cached.dojoFar    = not hubNearTrainer()
+			else
+				Cached.dojoTarget = nil
+			end
 		else
 			Cached.dojoTarget = nil
 		end
@@ -1501,9 +1564,14 @@ local function RefreshHUD()
 		Cached.belt, Cached.magnet and "Sí" or "No", Cached.tether and "Sí" or "No"
 	)
 
-	local questTxt = Cached.dojoTarget
-		and string.format("%s (%d/%d)", Cached.dojoTarget, Cached.dojoProg, Cached.dojoGoal)
-		or "Sin quest / Cooldown"
+	local questTxt = "Sin quest / Cooldown"
+	if Cached.dojoTarget then
+		questTxt = string.format("%s (%d/%d)", Cached.dojoTarget, Cached.dojoProg, Cached.dojoGoal)
+		if Cached.dojoFar then
+			local k = tonumber(_G.DS_QUEST_KILLS) or 0
+			questTxt = questTxt .. " · lejos" .. (k > 0 and string.format(" ~%d est.", math.min(Cached.dojoGoal, Cached.dojoProg + k)) or "")
+		end
+	end
 	local teamName = (plr.Team and plr.Team.Name) or "Sin bando"
 	DojoLine.Text = string.format(
 		"Mar: %s\nBando: %s\nQuest Dojo: %s\nVelocidad: %d studs/s",
@@ -1787,10 +1855,76 @@ RefreshBtn.MouseButton1Click:Connect(function()
 	end)
 end)
 
-MarineNowBtn.MouseButton1Click:Connect(function()
-	local ok = Core.selectMarines(true)
-	FooterLabel.Text = ok and "Divinity Hub • Cambiado a Marines" or "Divinity Hub • No pude cambiar a Marines"
-	RefreshHUD()
+-- ───────── Pareja (cuenta principal / ayudante) ─────────
+local function PairLoad()
+	if _G.DS_PAIR then return _G.DS_PAIR end
+	local ok, src = pcall(function() return game:HttpGet(BASE .. "pareja.lua?t=" .. tostring(os.time())) end)
+	if ok and type(src) == "string" and src:sub(1, 3) ~= "404" then
+		local fn = loadstring(src)
+		if fn then pcall(fn) end
+	end
+	return _G.DS_PAIR
+end
+
+local function PairRefresh()
+	local P = _G.DS_PAIR
+	local m, h
+	if P then m, h = P.get() end
+	PairMainBtn.Text = "PRINC: " .. (m or "–")
+	PairHelpBtn.Text = "AYUD: " .. (h or "–")
+end
+
+local function PairCycle(which)
+	local P = PairLoad()
+	if not P then
+		FooterLabel.Text = "Divinity Hub • No pude cargar pareja.lua"
+		return
+	end
+	local m, h = P.get()
+	local cur, other = (which == "main") and m or h, (which == "main") and h or m
+	local list = P.players()
+	local pick
+	if which == "main" and not cur then
+		pick = plr.Name                      -- por defecto: esta cuenta
+	else
+		local idx = 0
+		for i, n in ipairs(list) do if n == cur then idx = i break end end
+		for step = 1, #list do
+			local n = list[(idx + step - 1) % #list + 1]
+			if n ~= other then pick = n break end
+		end
+	end
+	if not pick then return end
+	if which == "main" then P.set(pick, h) else P.set(m, pick) end
+	PairRefresh()
+	FooterLabel.Text = "Divinity Hub • Pareja guardada (misma PC y executor)"
+end
+
+PairMainBtn.MouseButton1Click:Connect(function() PairCycle("main") end)
+PairHelpBtn.MouseButton1Click:Connect(function() PairCycle("helper") end)
+
+-- carga pareja.lua y, si ESTA cuenta es el ayudante, arranca ayudante.lua sola
+task.spawn(function()
+	PairLoad()
+	local helperStarted = false
+	while ScreenGui.Parent do
+		local P = _G.DS_PAIR
+		if P then
+			pcall(PairRefresh)
+			local okR, role = pcall(P.role)
+			if okR and role == "helper" then
+				if not helperStarted and _G.DS_CORE then
+					helperStarted = true
+					local okG, src = pcall(function() return game:HttpGet(BASE .. "ayudante.lua?t=" .. tostring(os.time())) end)
+					local fn = okG and type(src) == "string" and src:sub(1, 3) ~= "404" and loadstring(src)
+					if fn then pcall(fn) else warn("[Hub] no pude cargar ayudante.lua") end
+				end
+			else
+				helperStarted = false
+			end
+		end
+		task.wait(5)
+	end
 end)
 
 MinBtn.MouseButton1Click:Connect(function() SetOpen(false) end)
@@ -1801,6 +1935,8 @@ CloseBtn.MouseButton1Click:Connect(function()
 	State.Running = false
 	saveSettings()
 	stopDragonstormFlags()
+	_G.AY_RUN = false
+	pcall(function() if _G.DS_PAIR and _G.DS_PAIR.destroy then _G.DS_PAIR.destroy() end end)
 	pcall(Core.destroy)
 	ScreenGui:Destroy()
 end)
