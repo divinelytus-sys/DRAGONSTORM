@@ -2014,6 +2014,25 @@ SaveBtn.MouseButton1Click:Connect(function()
 	renderPair()
 end)
 
+local RecBtn = MakeBtn("GRABAR TRADE: OFF", UDim2.new(0, 116, 0, 20), UDim2.new(1, -204, 0, 5), Theme.BgCardAlt, Theme.RoyalVioletSoft, Theme.RoyalViolet, PairPanel)
+RecBtn.MouseButton1Click:Connect(function()
+	task.spawn(function()
+		local R = _G.DS_REC
+		if R and R.running then
+			R.stop()
+			RecBtn.Text = "GRABAR TRADE: OFF"
+			FooterLabel.Text = "Divinity Hub • Grabación detenida. _G.DS_REC.dump() copia el log"
+			return
+		end
+		PairLoad()
+		local ok, src = pcall(function() return game:HttpGet(BASE .. "recorder.lua?t=" .. tostring(os.time())) end)
+		local fn = ok and type(src) == "string" and src:sub(1, 3) ~= "404" and loadstring(src)
+		if fn then pcall(fn) else FooterLabel.Text = "Divinity Hub • No pude cargar recorder.lua (súbelo al repo)" return end
+		RecBtn.Text = "GRABANDO ●"
+		FooterLabel.Text = "Divinity Hub • Grabando: siéntate en la mesa y haz el trade a mano"
+	end)
+end)
+
 local pickedName = nil
 local lastListKey = ""
 

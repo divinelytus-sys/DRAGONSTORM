@@ -54,7 +54,7 @@ local SET_FILE = CFG.DIR .. "/local_" .. plr.Name .. ".json"
 local S = {role = nil, partner = nil, mode = "local", relay = "", room = ""}
 
 local function saveSettings()
-    _G.DS_PAIR_SET = {role = S.role, partner = S.partner, mode = S.mode, relay = S.relay, room = S.room, tradePos = S.tradePos}
+    _G.DS_PAIR_SET = {role = S.role, partner = S.partner, mode = S.mode, relay = S.relay, room = S.room, tradePos = S.tradePos, tradeSeats = S.tradeSeats}
     if hasFs then pcall(function() writefile(SET_FILE, HttpService:JSONEncode(_G.DS_PAIR_SET)) end) end
 end
 
@@ -67,7 +67,7 @@ do
         if ok and type(res) == "table" then src = res end
     end
     if type(src) == "table" then
-        for _, k in ipairs({"role", "partner", "mode", "relay", "room", "tradePos"}) do
+        for _, k in ipairs({"role", "partner", "mode", "relay", "room", "tradePos", "tradeSeats"}) do
             if src[k] ~= nil then S[k] = src[k] end
         end
     end
@@ -146,12 +146,12 @@ end
 
 -- ───────── escoger rol / pareja (lo usa el panel) ─────────
 function Pair.settings()
-    return {role = S.role, partner = S.partner, mode = S.mode, relay = S.relay, room = S.room, tradePos = S.tradePos}
+    return {role = S.role, partner = S.partner, mode = S.mode, relay = S.relay, room = S.room, tradePos = S.tradePos, tradeSeats = S.tradeSeats}
 end
 
 function Pair.configure(t)
     if type(t) ~= "table" then return end
-    for _, k in ipairs({"role", "partner", "mode", "relay", "room", "tradePos"}) do
+    for _, k in ipairs({"role", "partner", "mode", "relay", "room", "tradePos", "tradeSeats"}) do
         if t[k] ~= nil then S[k] = (t[k] ~= "") and t[k] or nil end
     end
     if S.partner == plr.Name then S.partner = nil end
@@ -776,6 +776,23 @@ function Pair.tradeTables(force)
         end
     end
     local desc = workspace:GetDescendants()
+    -- 0) asientos guardados por recorder.lua (posiciones exactas de P1/P2 de la mesa)
+    local saved = S.tradeSeats
+    if type(saved) == "table" and saved[1] and saved[2] then
+        local function nearSeat(t)
+            local v = Vector3.new(t[1], t[2], t[3])
+            local best, bd
+            for _, d in ipairs(desc) do
+                if isSeat(d) then
+                    local dist = (d.Position - v).Magnitude
+                    if dist < 6 and (not bd or dist < bd) then best, bd = d, dist end
+                end
+            end
+            return best
+        end
+        local a, b2 = nearSeat(saved[1]), nearSeat(saved[2])
+        if a and b2 then add(a.Parent, a, b2, "guardada") end
+    end
     -- 1) cualquier Model/Folder/Part con "trade" en el nombre y 2 asientos adentro
     for _, d in ipairs(desc) do
         if (d:IsA("Model") or d:IsA("Folder") or d:IsA("BasePart")) and nameHit(d.Name) then
